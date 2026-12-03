@@ -4,8 +4,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val screenshotOutput = providers.gradleProperty("screenshotOutput").orElse("docs/screenshots").get()
-
 android {
     namespace = "app.zhuiju.nativeapp"
     compileSdk = 35
@@ -58,10 +56,6 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
-        unitTests.all {
-            it.systemProperty("zhuiju.screenshot.output", rootProject.file(screenshotOutput).absolutePath)
-            it.systemProperty("roborazzi.test.record", "true")
-        }
     }
 }
 
@@ -86,24 +80,6 @@ dependencies {
     testImplementation("org.json:json:20240303")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("org.robolectric:robolectric:4.14.1")
-    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.80.0")
-}
-
-tasks.register("renderScreenshots") {
-    group = "verification"
-    description = "Renders the home, discover, and calendar screenshots on the JVM."
-    dependsOn("testDebugUnitTest")
-}
-
-afterEvaluate {
-    tasks.named<org.gradle.api.tasks.testing.Test>("testDebugUnitTest") {
-        outputs.dir(rootProject.file(screenshotOutput))
-        if (project.hasProperty("screenshots")) {
-            filter { includeTestsMatching("app.zhuiju.nativeapp.ui.AppScreenshotTest") }
-        } else {
-            filter { excludeTestsMatching("app.zhuiju.nativeapp.ui.AppScreenshotTest") }
-        }
-    }
 }
 
 fun String.quoteBuildConfig(): String = replace("\\", "\\\\").replace("\"", "\\\"")
