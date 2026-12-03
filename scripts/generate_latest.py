@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse, json, os, re, subprocess, sys
+import argparse, hashlib, json, os, re, subprocess, sys
 p=argparse.ArgumentParser(); p.add_argument('--apk',required=True); p.add_argument('--tag',required=True)
 p.add_argument('--repo',required=True); p.add_argument('--changelog',default=''); p.add_argument('--out',default='site/latest.json')
 a=p.parse_args()
@@ -19,7 +19,7 @@ data={
  'releaseDate':datetime.now(timezone.utc).isoformat().replace('+00:00','Z'),
  'changelog':a.changelog.strip() or f'追剧日历 {version}',
  'apkUrl':f'https://github.com/{a.repo}/releases/download/{a.tag}/app-release.apk',
- 'apkSize':os.path.getsize(a.apk),'packageName':package,
+ 'apkSize':os.path.getsize(a.apk),'sha256':hashlib.sha256(open(a.apk,'rb').read()).hexdigest(),'packageName':package,
  'minSdk':int(sdk) if sdk else None,
  'minAndroidVersion':('Android '+android.get(int(sdk),sdk)) if sdk else None,
 }

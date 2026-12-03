@@ -7,5 +7,6 @@
   "apkSize": 2519544,
   "packageName": "app.zhuiju.nativeapp",
   "minSdk": 26,
-  "minAndroidVersion": "Android 8.0"
+  "minAndroidVersion": "Android 8.0",
+  "sha256": "abb4af48ba97e0e084ee684a87647521e023255dcc46d1979b1efed6bf02bbc7"
 }
