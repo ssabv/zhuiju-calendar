@@ -216,7 +216,7 @@ fun NativeAppContent(viewModel: ZhuijuViewModel = viewModel()) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun HomeScreen(
+private fun HomeScreen(
     state: ZhuijuUiState,
     onRefresh: () -> Unit,
     onOpen: (MediaItem) -> Unit,
@@ -380,7 +380,7 @@ private fun DateRail(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun DiscoverScreen(
+private fun DiscoverScreen(
     state: ZhuijuUiState,
     onSearch: (String) -> Unit,
     onRefresh: () -> Unit,
@@ -464,7 +464,7 @@ internal fun DiscoverScreen(
 }
 
 @Composable
-internal fun CalendarScreen(
+private fun CalendarScreen(
     library: LibrarySnapshot,
     onOpen: (MediaItem) -> Unit,
 ) {
