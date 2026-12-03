@@ -1,6 +1,5 @@
 package app.zhuiju.nativeapp.data
 
-import app.zhuiju.nativeapp.BuildConfig
 import app.zhuiju.nativeapp.domain.Episode
 import app.zhuiju.nativeapp.domain.MediaItem
 import app.zhuiju.nativeapp.domain.MediaKind
@@ -17,8 +16,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 class TvdbScheduleRepository(
-    private val baseUrl: String = BuildConfig.TVDB_BASE_URL,
-    private val apiKey: String = BuildConfig.TVDB_API_KEY,
+    private val relayBase: String = "https://proxy.942695.xyz/tvdb",
     private val tmdb: TmdbRepository = TmdbRepository(),
 ) {
     private var cachedToken: String? = null
@@ -31,7 +29,7 @@ class TvdbScheduleRepository(
         val base = pinnedOrder ?: normalized
         val fallback = retainCachedSchedule(base, previous)
         val seriesId = LUO_XIAOHEI_TVDB_ID.takeIf { item.key == LUO_XIAOHEI_KEY } ?: item.externalTvdbId
-        if (apiKey.isBlank() || seriesId == null || base.seasons.all { it.episodes.isEmpty() }) return@withContext fallback
+        if (seriesId == null || base.seasons.all { it.episodes.isEmpty() }) return@withContext fallback
 
         val token = attempt { login() } ?: return@withContext fallback
         val series = attempt { request("/series/$seriesId/extended", token).optJSONObject("data") }
@@ -89,7 +87,7 @@ class TvdbScheduleRepository(
 
     private fun login(): String {
         if (!cachedToken.isNullOrBlank() && System.currentTimeMillis() < tokenExpiresAt) return cachedToken!!
-        val token = request("/login", body = tvdbLoginBody(apiKey))
+        val token = request("/login", body = "{}")
             .optJSONObject("data")?.optString("token")
             ?.takeIf(String::isNotBlank) ?: throw IllegalStateException("TVDB 登录未返回访问令牌")
         cachedToken = token
@@ -98,7 +96,7 @@ class TvdbScheduleRepository(
     }
 
     private fun request(path: String, token: String? = null, body: String? = null): JSONObject {
-        val connection = (URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
+        val connection = (URL(relayBase.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
             requestMethod = if (body == null) "GET" else "POST"
             connectTimeout = 12_000
             readTimeout = 20_000
@@ -121,8 +119,6 @@ class TvdbScheduleRepository(
         }
     }
 }
-
-internal fun tvdbLoginBody(apiKey: String): String = JSONObject().put("apikey", apiKey).toString()
 
 private inline fun <T> attempt(block: () -> T): T? = try {
     block()

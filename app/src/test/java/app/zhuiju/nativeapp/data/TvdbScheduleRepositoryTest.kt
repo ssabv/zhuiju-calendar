@@ -2,7 +2,6 @@ package app.zhuiju.nativeapp.data
 
 import app.zhuiju.nativeapp.domain.Episode
 import java.time.ZoneId
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -59,11 +58,5 @@ class TvdbScheduleRepositoryTest {
         val episode = mergeTvdbEpisodeSchedule(Episode(1, 1, airDate = "2026-12-03"), "null", "21:30", "Asia/Tokyo", shanghai)
         assertEquals("2026-12-03", episode.airDate)
         assertNull(episode.airTime)
-    }
-
-    @Test
-    fun tvdbLoginBodyEncodesTheConfiguredApiKey() {
-        val body = JSONObject(tvdbLoginBody("sample-key"))
-        assertEquals("sample-key", body.getString("apikey"))
     }
 }
