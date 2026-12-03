@@ -83,7 +83,7 @@ class AppScreenshotTest {
         outputDirectory.mkdirs()
         val outputFile = File(outputDirectory, "$fileName.png")
         val decor = composeRule.activity.window.decorView
-        val bitmap = android.graphics.Bitmap.createBitmap(decor.width.coerceAtLeast(1), decor.height.coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888)
+        val bitmap = android.graphics.Bitmap.createBitmap(786, 1746, android.graphics.Bitmap.Config.ARGB_8888)
         decor.draw(android.graphics.Canvas(bitmap))
         FileOutputStream(outputFile).use { out -> bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out) }
         assertTrue("Screenshot was not written: $outputFile", outputFile.isFile && outputFile.length() > 0)
