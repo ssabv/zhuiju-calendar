@@ -86,8 +86,13 @@ tasks.register("renderScreenshots") {
 }
 
 afterEvaluate {
-    tasks.named("testDebugUnitTest") {
+    tasks.named<org.gradle.api.tasks.testing.Test>("testDebugUnitTest") {
         outputs.dir(rootProject.file("docs/screenshots"))
+        if (project.hasProperty("screenshots")) {
+            filter { includeTestsMatching("app.zhuiju.nativeapp.ui.AppScreenshotTest") }
+        } else {
+            filter { excludeTestsMatching("app.zhuiju.nativeapp.ui.AppScreenshotTest") }
+        }
     }
 }
 

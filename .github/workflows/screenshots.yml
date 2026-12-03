@@ -12,7 +12,7 @@ jobs:
         run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null; $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
       - name: Render screenshots without an emulator
-        run: bash ./gradlew --no-daemon :app:renderScreenshots :app:assembleDebug
+        run: bash ./gradlew --no-daemon :app:renderScreenshots -Pscreenshots :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: screenshots
