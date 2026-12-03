@@ -43,6 +43,7 @@ class AppScreenshotTest {
 
     private fun render(tab: MainTab, fileName: String) {
         val state = sampleState()
+        composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             ZhuijuTheme {
                 Box(Modifier.fillMaxSize()) {
@@ -56,7 +57,7 @@ class AppScreenshotTest {
                 }
             }
         }
-        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(500)
 
         val outputDirectory = File(requireNotNull(System.getProperty("zhuiju.screenshot.output")))
         outputDirectory.mkdirs()
