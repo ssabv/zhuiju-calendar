@@ -85,8 +85,10 @@ tasks.register("renderScreenshots") {
     dependsOn("testDebugUnitTest")
 }
 
-tasks.named("testDebugUnitTest") {
-    outputs.dir(rootProject.file("docs/screenshots"))
+afterEvaluate {
+    tasks.named("testDebugUnitTest") {
+        outputs.dir(rootProject.file("docs/screenshots"))
+    }
 }
 
 fun String.quoteBuildConfig(): String = replace("\\", "\\\\").replace("\"", "\\\"")
