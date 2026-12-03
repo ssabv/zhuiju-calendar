@@ -47,6 +47,11 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.systemProperty("zhuiju.screenshot.output", rootProject.file("docs/screenshots").absolutePath)
+            it.systemProperty("roborazzi.test.record", "true")
+        }
     }
 }
 
@@ -64,9 +69,24 @@ dependencies {
     implementation("io.github.kyant0:backdrop:1.0.4")
     implementation("com.google.code.gson:gson:2.13.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 
+    testImplementation(platform("androidx.compose:compose-bom:2025.05.00"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.80.0")
+}
+
+tasks.register("renderScreenshots") {
+    group = "verification"
+    description = "Renders the home, discover, and calendar screenshots on the JVM."
+    dependsOn("testDebugUnitTest")
+}
+
+tasks.named("testDebugUnitTest") {
+    outputs.dir(rootProject.file("docs/screenshots"))
 }
 
 fun String.quoteBuildConfig(): String = replace("\\", "\\\\").replace("\"", "\\\"")
