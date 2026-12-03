@@ -1,0 +1,366 @@
+package app.zhuiju.nativeapp.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import app.zhuiju.nativeapp.data.LibraryStore
+import app.zhuiju.nativeapp.data.SystemCalendarSync
+import app.zhuiju.nativeapp.data.TmdbRepository
+import app.zhuiju.nativeapp.data.TvdbScheduleRepository
+import app.zhuiju.nativeapp.data.hasCalendarPermissions
+import app.zhuiju.nativeapp.data.withRefreshedItem
+import app.zhuiju.nativeapp.domain.CustomSchedule
+import app.zhuiju.nativeapp.domain.Entry
+import app.zhuiju.nativeapp.domain.LibrarySnapshot
+import app.zhuiju.nativeapp.domain.MediaItem
+import app.zhuiju.nativeapp.domain.MediaKind
+import app.zhuiju.nativeapp.domain.SubscribeResult
+import app.zhuiju.nativeapp.domain.activeTrackingCount
+import app.zhuiju.nativeapp.domain.markDropped
+import app.zhuiju.nativeapp.domain.restoreDropped
+import app.zhuiju.nativeapp.domain.setWatched
+import app.zhuiju.nativeapp.domain.subscribe
+import java.time.Instant
+import java.time.YearMonth
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.update
+
+internal suspend fun <T> runCatchingCancellable(block: suspend () -> T): Result<T> = try {
+    Result.success(block())
+} catch (cancellation: CancellationException) {
+    throw cancellation
+} catch (error: Throwable) {
+    Result.failure(error)
+}
+
+data class ZhuijuUiState(
+    val library: LibrarySnapshot = LibrarySnapshot(),
+    val trending: List<MediaItem> = emptyList(),
+    val searchResults: List<MediaItem> = emptyList(),
+    val query: String = "",
+    val loadingTrending: Boolean = false,
+    val loadingSearch: Boolean = false,
+    val loadingDetail: Boolean = false,
+    val refreshing: Boolean = false,
+    val lastRefreshAt: String? = null,
+    val error: String? = null,
+    val detailError: String? = null,
+    val selectedItem: MediaItem? = null,
+    val message: String? = null,
+)
+
+internal fun ZhuijuUiState.withSearchQuery(query: String): ZhuijuUiState = copy(
+    query = query,
+    searchResults = emptyList(),
+    loadingSearch = query.isNotBlank(),
+    error = null,
+)
+
+internal fun trackedShows(snapshot: LibrarySnapshot): List<MediaItem> = snapshot.entries.entries
+    .asSequence()
+    .filter { (_, entry) -> entry.tracked && !entry.dropped }
+    .mapNotNull { (key, _) -> snapshot.items[key]?.takeIf { it.kind == MediaKind.SHOW } }
+    .toList()
+
+internal fun MediaItem.withRefreshedSchedule(refreshed: MediaItem): MediaItem = copy(
+    seasons = refreshed.seasons,
+    externalTvdbId = refreshed.externalTvdbId ?: externalTvdbId,
+    sourceAirTime = refreshed.sourceAirTime,
+    sourceTimeZone = refreshed.sourceTimeZone,
+    timeSource = refreshed.timeSource,
+    networkCountry = refreshed.networkCountry ?: networkCountry,
+)
+
+class ZhuijuViewModel(application: Application) : AndroidViewModel(application) {
+    private val store = LibraryStore(application)
+    private val calendarSync = SystemCalendarSync(application)
+    private val calendarSyncMutex = Mutex()
+    private val tmdb = TmdbRepository()
+    private val tvdb = TvdbScheduleRepository(tmdb = tmdb)
+    private val mutableState = MutableStateFlow(ZhuijuUiState())
+    val state: StateFlow<ZhuijuUiState> = mutableState.asStateFlow()
+
+    private var refreshJob: Job? = null
+    private var searchJob: Job? = null
+    private var detailJob: Job? = null
+    private var calendarSyncJob: Job? = null
+    private var libraryLoaded = false
+    private val libraryReady = CompletableDeferred<Unit>()
+
+    init {
+        viewModelScope.launch {
+            store.snapshots.collect { snapshot ->
+                libraryLoaded = true
+                libraryReady.complete(Unit)
+                mutableState.update { it.copy(library = snapshot) }
+                scheduleCalendarSync(snapshot)
+            }
+        }
+        viewModelScope.launch {
+            store.lastRefreshAt.collect { value ->
+                mutableState.update { it.copy(lastRefreshAt = value) }
+            }
+        }
+        viewModelScope.launch {
+            var syncedMonth = YearMonth.now()
+            while (isActive) {
+                delay(CALENDAR_MONTH_CHECK_INTERVAL_MILLIS)
+                val currentMonth = YearMonth.now()
+                if (currentMonth != syncedMonth) {
+                    syncedMonth = currentMonth
+                    syncSystemCalendar()
+                }
+            }
+        }
+        refresh()
+        loadTrending()
+    }
+
+    fun syncSystemCalendar() {
+        scheduleCalendarSync(mutableState.value.library)
+    }
+
+    fun refresh() {
+        if (refreshJob?.isActive == true) return
+        mutableState.update { it.copy(refreshing = true) }
+        refreshJob = viewModelScope.launch {
+            try {
+                libraryReady.await()
+                val updates = mutableMapOf<String, MediaItem>()
+                var failed = false
+                for (item in trackedShows(mutableState.value.library)) {
+                    runCatchingCancellable { tvdb.enrich(tmdb.detail(item), item) }
+                        .onSuccess { refreshed -> updates[item.key] = item.withRefreshedSchedule(refreshed) }
+                        .onFailure { failed = true }
+                }
+
+                val current = mutableState.value.library
+                val stillTracked = trackedShows(current).mapTo(mutableSetOf()) { it.key }
+                val currentUpdates = updates.filterKeys { it in stillTracked }
+                if (currentUpdates.isNotEmpty()) saveSnapshot(current.copy(items = current.items + currentUpdates))
+                if (failed) showMessage("部分订阅剧集更新失败，已保留现有信息")
+
+                val refreshedAt = Instant.now().toString()
+                try {
+                    store.saveLastRefreshAt(refreshedAt)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Throwable) {
+                    Unit
+                }
+                mutableState.update { it.copy(lastRefreshAt = refreshedAt) }
+            } finally {
+                mutableState.update { it.copy(refreshing = false) }
+            }
+        }
+    }
+
+    private fun loadTrending() {
+        mutableState.update { it.copy(loadingTrending = it.trending.isEmpty()) }
+        viewModelScope.launch {
+            runCatchingCancellable { tmdb.trending() }
+                .onSuccess { items -> mutableState.update { it.copy(trending = items, error = null) } }
+                .onFailure { error -> mutableState.update { it.copy(error = error.message ?: "暂时无法连接 TMDB") } }
+            mutableState.update { it.copy(loadingTrending = false) }
+        }
+    }
+
+    fun search(query: String) {
+        mutableState.update { it.withSearchQuery(query) }
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            delay(320)
+            if (query.isBlank()) {
+                mutableState.update { it.copy(searchResults = emptyList(), loadingSearch = false) }
+                return@launch
+            }
+            mutableState.update { it.copy(loadingSearch = true, error = null) }
+            runCatchingCancellable { tmdb.search(query) }
+                .onSuccess { items -> mutableState.update { it.copy(searchResults = items, error = null) } }
+                .onFailure { error -> mutableState.update { it.copy(error = error.message ?: "搜索失败，请稍后重试") } }
+            mutableState.update { it.copy(loadingSearch = false) }
+        }
+    }
+
+    fun openDetail(item: MediaItem) {
+        detailJob?.cancel()
+        val old = mutableState.value.library.items[item.key]
+        val initialItem = old ?: item
+        mutableState.update { it.copy(selectedItem = initialItem, loadingDetail = true, detailError = null) }
+        detailJob = viewModelScope.launch {
+            runCatchingCancellable { tmdb.detail(item) }
+                .onSuccess { detail ->
+                    val enriched = tvdb.enrich(detail, old)
+                    saveItem(enriched)
+                    mutableState.update { current ->
+                        current.copy(selectedItem = enriched, loadingDetail = false, detailError = null)
+                    }
+                    val entry = mutableState.value.library.entries[item.key]
+                    val grouped = enriched.seasons.any { season -> season.episodes.any { it.absoluteNumber != null } }
+                    val wasGrouped = old?.seasons?.any { season -> season.episodes.any { it.absoluteNumber != null } } == true
+                    if (old != null && grouped == wasGrouped && enriched.seasons.size > old.seasons.size) {
+                        val newSeason = enriched.seasons.drop(old.seasons.size)
+                        val scheduled = newSeason.any { season -> season.episodes.any { it.airDate != null } }
+                        when {
+                            scheduled && entry?.notifyNewSeason == true ->
+                                showMessage("${enriched.title} 有新一季更新")
+                            !scheduled && entry?.notifyUnscheduled == true -> showMessage("${enriched.title} 新一季暂未公布档期")
+                        }
+                    }
+                }
+                .onFailure { error ->
+                    mutableState.update {
+                        it.copy(selectedItem = initialItem, loadingDetail = false, detailError = error.message ?: "详情加载失败")
+                    }
+                }
+        }
+    }
+
+    fun closeDetail() {
+        detailJob?.cancel()
+        mutableState.update { it.copy(selectedItem = null, loadingDetail = false, detailError = null) }
+    }
+
+    fun toggleSubscription(item: MediaItem) {
+        val snapshot = mutableState.value.library
+        val existing = snapshot.entries[item.key] ?: Entry()
+        if (existing.tracked && !existing.dropped) {
+            saveSnapshot(
+                snapshot.copy(
+                    entries = snapshot.entries + (item.key to existing.copy(tracked = false, remind = false)),
+                ),
+            )
+            showMessage("已取消订阅，观看记录仍会保留")
+            return
+        }
+        val storedItem = snapshot.items[item.key] ?: item
+        when (val result = subscribe(snapshot, storedItem, limit = FREE_TRACK_LIMIT)) {
+            is SubscribeResult.Added -> {
+                saveSnapshot(result.snapshot)
+                showMessage("已加入订阅列表")
+            }
+            SubscribeResult.AtLimit -> showMessage("已达订阅上限（$FREE_TRACK_LIMIT 部）")
+            SubscribeResult.AlreadyTracking -> Unit
+        }
+    }
+
+    fun saveCustomSchedule(item: MediaItem, schedule: CustomSchedule) {
+        val snapshot = mutableState.value.library
+        val previous = snapshot.entries[item.key] ?: Entry()
+        val storedItem = snapshot.items[item.key] ?: item
+        val staged = snapshot.copy(
+            items = snapshot.items + (item.key to storedItem),
+            entries = snapshot.entries + (item.key to previous.copy(customSchedule = schedule)),
+        )
+        when (val result = subscribe(staged, storedItem, limit = FREE_TRACK_LIMIT)) {
+            is SubscribeResult.Added -> saveSnapshot(result.snapshot)
+            SubscribeResult.AlreadyTracking -> saveSnapshot(staged)
+            SubscribeResult.AtLimit -> showMessage("已达订阅上限（$FREE_TRACK_LIMIT 部）")
+        }
+    }
+
+    fun toggleReminder(item: MediaItem) = updateEntry(item) { it.copy(remind = !it.remind) }
+
+    fun setNewSeasonAlert(item: MediaItem, enabled: Boolean) = updateEntry(item) { it.copy(notifyNewSeason = enabled) }
+
+    fun setUnscheduledAlert(item: MediaItem, enabled: Boolean) = updateEntry(item) { it.copy(notifyUnscheduled = enabled) }
+
+    fun drop(item: MediaItem) {
+        val snapshot = mutableState.value.library.copy(items = mutableState.value.library.items + (item.key to item))
+        saveSnapshot(markDropped(snapshot, item.key))
+        showMessage("已弃剧，观看记录已保留")
+    }
+
+    fun restore(item: MediaItem) {
+        val library = mutableState.value.library
+        if (library.entries[item.key]?.dropped == true && activeTrackingCount(library) >= FREE_TRACK_LIMIT) {
+            showMessage("已达订阅上限（$FREE_TRACK_LIMIT 部）")
+            return
+        }
+        val snapshot = library.copy(items = library.items + (item.key to item))
+        saveSnapshot(restoreDropped(snapshot, item.key, FREE_TRACK_LIMIT))
+    }
+
+    fun setEpisodeWatched(item: MediaItem, season: Int, episode: Int, watched: Boolean) {
+        val snapshot = mutableState.value.library.copy(items = mutableState.value.library.items + (item.key to item))
+        saveSnapshot(setWatched(snapshot, item.key, season, episode, watched))
+    }
+
+    fun setMovieWatched(item: MediaItem, watched: Boolean) {
+        val snapshot = mutableState.value.library.copy(items = mutableState.value.library.items + (item.key to item))
+        val current = snapshot.progress[item.key] ?: app.zhuiju.nativeapp.domain.ShowProgress()
+        val updated = current.copy(movieWatchedAt = if (watched) Instant.now().toString() else null)
+        saveSnapshot(snapshot.copy(progress = snapshot.progress + (item.key to updated)))
+    }
+
+    fun showMessage(message: String) {
+        mutableState.update { it.copy(message = message) }
+    }
+
+    fun clearMessage() {
+        mutableState.update { it.copy(message = null) }
+    }
+
+    private fun updateEntry(item: MediaItem, transform: (Entry) -> Entry) {
+        val snapshot = mutableState.value.library
+        val previous = snapshot.entries[item.key] ?: Entry()
+        saveSnapshot(
+            snapshot.copy(
+                items = snapshot.items + (item.key to item),
+                entries = snapshot.entries + (item.key to transform(previous)),
+            ),
+        )
+    }
+
+    private fun saveItem(item: MediaItem) {
+        val snapshot = mutableState.value.library
+        saveSnapshot(snapshot.withRefreshedItem(item))
+    }
+
+    private fun saveSnapshot(snapshot: LibrarySnapshot) {
+        mutableState.update { it.copy(library = snapshot) }
+        viewModelScope.launch { runCatching { store.save(snapshot) } }
+        scheduleCalendarSync(snapshot)
+    }
+
+    private fun scheduleCalendarSync(snapshot: LibrarySnapshot) {
+        if (!libraryLoaded || !hasCalendarPermissions(getApplication())) return
+        calendarSyncJob?.cancel()
+        calendarSyncJob = viewModelScope.launch {
+            delay(CALENDAR_SYNC_DEBOUNCE_MILLIS)
+            try {
+                calendarSyncMutex.withLock {
+                    withContext(Dispatchers.IO) { calendarSync.sync(snapshot, YearMonth.now()) }
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                showMessage(calendarSyncError(error))
+            }
+        }
+    }
+
+    companion object {
+        const val FREE_TRACK_LIMIT = 20
+        private const val CALENDAR_SYNC_DEBOUNCE_MILLIS = 250L
+        private const val CALENDAR_MONTH_CHECK_INTERVAL_MILLIS = 60_000L
+    }
+}
+
+internal fun calendarSyncError(error: Throwable): String = when (error) {
+    is SecurityException -> "无法访问系统日历，请检查日历权限"
+    else -> "系统日历同步失败，请稍后重试"
+}
