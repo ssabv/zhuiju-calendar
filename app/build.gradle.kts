@@ -4,6 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val screenshotOutput = providers.gradleProperty("screenshotOutput").orElse("docs/screenshots").get()
+
 android {
     namespace = "app.zhuiju.nativeapp"
     compileSdk = 35
@@ -49,7 +51,7 @@ android {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
-            it.systemProperty("zhuiju.screenshot.output", rootProject.file("docs/screenshots").absolutePath)
+            it.systemProperty("zhuiju.screenshot.output", rootProject.file(screenshotOutput).absolutePath)
             it.systemProperty("roborazzi.test.record", "true")
         }
     }
@@ -87,7 +89,7 @@ tasks.register("renderScreenshots") {
 
 afterEvaluate {
     tasks.named<org.gradle.api.tasks.testing.Test>("testDebugUnitTest") {
-        outputs.dir(rootProject.file("docs/screenshots"))
+        outputs.dir(rootProject.file(screenshotOutput))
         if (project.hasProperty("screenshots")) {
             filter { includeTestsMatching("app.zhuiju.nativeapp.ui.AppScreenshotTest") }
         } else {
