@@ -5,9 +5,12 @@ concurrency:
   cancel-in-progress: false
 
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "发布到 GitHub Release 并部署 Pages（需在 v* 标签上运行）"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
