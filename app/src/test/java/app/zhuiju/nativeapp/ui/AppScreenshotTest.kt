@@ -12,7 +12,9 @@ import app.zhuiju.nativeapp.domain.LibrarySnapshot
 import app.zhuiju.nativeapp.domain.MediaItem
 import app.zhuiju.nativeapp.domain.MediaKind
 import app.zhuiju.nativeapp.domain.Season
-import com.github.takahirom.roborazzi.captureRoboImage
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import java.io.FileOutputStream
 import java.io.File
 import java.time.LocalDate
 import org.junit.Assert.assertTrue
@@ -59,7 +61,7 @@ class AppScreenshotTest {
         val outputDirectory = File(requireNotNull(System.getProperty("zhuiju.screenshot.output")))
         outputDirectory.mkdirs()
         val outputFile = File(outputDirectory, "$fileName.png")
-        composeRule.onRoot().captureRoboImage(outputFile)
+        FileOutputStream(outputFile).use { out -> composeRule.onRoot().captureToImage().asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out) }
         assertTrue("Screenshot was not written: $outputFile", outputFile.isFile && outputFile.length() > 0)
     }
 
