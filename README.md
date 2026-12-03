@@ -12,7 +12,9 @@
 
 ## 截图
 
-首页、发现和播出日历的真实应用截图尚未收录。待在 Android 模拟器或设备上运行应用并完成实际截图后补入；不会用示意图代替应用界面。
+| 首页 | 发现 | 日历 |
+|---|---|---|
+| ![首页](docs/screenshots/home.png) | ![发现](docs/screenshots/discover.png) | ![日历](docs/screenshots/calendar.png) |
 
 ## 构建
 
