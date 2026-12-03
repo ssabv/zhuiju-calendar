@@ -12,19 +12,19 @@
 
 ## 截图
 
-| 首页 | 发现 | 日历 |
+| 首页 | 日历 | 我的 |
 |---|---|---|
-| ![首页](docs/screenshots/home.png) | ![发现](docs/screenshots/discover.png) | ![日历](docs/screenshots/calendar.png) |
+| ![首页](docs/screenshots/home.jpg) | ![日历](docs/screenshots/calendar.jpg) | ![我的](docs/screenshots/library.jpg) |
 
 ## 构建
 
 需要 Java 17 和 Android SDK（Android 35）。在项目根目录运行：
 
 ```bash
-bash ./gradlew testDebugUnitTest assembleDebug
+bash ./gradlew testDebugUnitTest assembleRelease
 ```
 
-APK 输出位置：`app/build/outputs/apk/debug/app-debug.apk`。
+APK 输出位置：`app/build/outputs/apk/release/app-release.apk`。
 
 应用构建不要求仓库中包含 API 凭据。需要使用在线影视资料时，请自行从 [TMDB](https://www.themoviedb.org/settings/api) 获取 API Read Access Token，并在本地构建前设置环境变量：
 

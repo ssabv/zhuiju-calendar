@@ -33,6 +33,14 @@ android {
         buildConfigField("String", "TVDB_API_KEY", "\"${tvdbApiKey.quoteBuildConfig()}\"")
     }
 
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

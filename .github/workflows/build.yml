@@ -1,7 +1,9 @@
-name: Android debug build
+name: Android release build
 
 on:
   push:
+    branches: [main]
+    tags: ["v*"]
 
 permissions:
   contents: read
@@ -25,14 +27,14 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Test and build debug APK
-        run: bash ./gradlew --no-daemon testDebugUnitTest assembleDebug
+      - name: Test and build release APK
+        run: bash ./gradlew --no-daemon testDebugUnitTest assembleRelease
 
-      - name: Upload debug APK
+      - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: zhuiju-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: zhuiju-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
   release:
@@ -42,14 +44,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download debug APK
+      - name: Download release APK
         uses: actions/download-artifact@v4
         with:
-          name: zhuiju-debug-apk
+          name: zhuiju-release-apk
           path: release-apk
 
       - name: Publish tagged release
         uses: softprops/action-gh-release@v2
         with:
-          files: release-apk/app-debug.apk
+          files: release-apk/app-release.apk
           generate_release_notes: true
