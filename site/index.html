@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>追剧日历 - Android 下载</title>
+<meta name="description" content="追剧日历 Android 最新正式版下载">
+<style>
+:root{color-scheme:light dark;--bg:#f6f3ee;--card:#fff;--text:#171717;--muted:#6b7280;--accent:#c2410c;--border:#e7e0d6}
+@media(prefers-color-scheme:dark){:root{--bg:#111;--card:#1c1c1e;--text:#f5f5f4;--muted:#a1a1aa;--accent:#fb923c;--border:#333}}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text)}
+main{max-width:720px;margin:0 auto;padding:48px 20px 64px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:28px;padding:32px}
+.head{display:flex;gap:20px;align-items:center}img.icon{width:84px;height:84px;border-radius:22px;background:#fff}
+h1{margin:0;font-size:40px}.sub{color:var(--muted);margin-top:8px}
+.meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:28px 0}
+.meta div{background:var(--bg);border-radius:16px;padding:16px}.meta b{display:block;font-size:20px;margin-top:6px;word-break:break-all}
+.meta span,.muted{color:var(--muted)}
+a.download{display:block;text-align:center;background:var(--accent);color:#fff;text-decoration:none;font-size:20px;font-weight:700;padding:18px;border-radius:999px;margin:24px 0}
+a.download[aria-disabled=true]{opacity:.45;pointer-events:none}
+pre{white-space:pre-wrap;font:inherit;line-height:1.7;color:var(--muted)}
+.shots{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:24px}.shots img{width:100%;border-radius:18px;border:1px solid var(--border)}
+@media(max-width:560px){h1{font-size:32px}.card{padding:24px}.head{align-items:flex-start}}
+</style>
+</head>
+<body>
+<main>
+<section class="card">
+<div class="head"><img class="icon" src="icon.webp" alt="追剧日历图标"><div><h1>追剧日历</h1><div class="sub">订阅剧集、排期日历与播出提醒</div></div></div>
+<p id="status" class="muted">正在检查最新版本…</p>
+<div class="meta">
+<div><span>最新版本</span><b id="version">-</b></div>
+<div><span>发布时间</span><b id="date">-</b></div>
+<div><span>APK 大小</span><b id="size">-</b></div>
+<div><span>最低 Android</span><b id="minAndroid">-</b></div>
+</div>
+<a id="download" class="download" href="#" aria-disabled="true">下载 APK</a>
+<h2>更新日志</h2><pre id="changelog">加载中…</pre>
+<h2>安装说明</h2>
+<pre>1. 点击上方按钮下载 APK。
+2. 打开下载文件，按系统提示允许安装。
+3. 如已安装旧版，直接覆盖安装即可保留数据。</pre>
+<div class="shots"><img src="home.jpg" alt="首页截图"><img src="calendar.jpg" alt="日历截图"><img src="library.jpg" alt="我的截图"></div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+fetch('latest.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()}).then(d=>{
+ $('status').textContent='已是最新正式版';
+ $('version').textContent=d.version+' ('+d.versionCode+')';
+ $('date').textContent=new Date(d.releaseDate).toLocaleDateString('zh-CN');
+ $('size').textContent=(d.apkSize/1048576).toFixed(1)+' MB';
+ $('minAndroid').textContent=d.minAndroidVersion||'-';
+ $('changelog').textContent=d.changelog||'暂无更新日志';
+ const a=$('download');a.href=d.apkUrl;a.removeAttribute('aria-disabled');
+}).catch(()=>{$('status').textContent='版本信息加载失败，请稍后刷新重试。';$('changelog').textContent='加载失败';});
+</script>
+</body>
+</html>

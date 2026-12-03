@@ -53,3 +53,8 @@ export TVDB_API_KEY="你的 TVDB API key"
 ## 许可
 
 本项目代码以 [MIT License](LICENSE) 发布。MIT 许可不涵盖 TMDB、TVDB 或其他第三方拥有的资料、图片、商标及服务。
+## 自动发布
+
+推送 `v*` 标签（标签须与应用 `versionName` 一致，如 `v0.1.29`）后，GitHub Actions 会构建 release APK、创建或更新 GitHub Release、生成 `site/latest.json` 并部署 Cloudflare Pages。普通 `main` 推送只构建，不发布正式版。
+
+仓库 Secrets 需配置 `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`；可选仓库变量 `CLOUDFLARE_PAGES_PROJECT`（默认 `zhuiju-calendar`）。

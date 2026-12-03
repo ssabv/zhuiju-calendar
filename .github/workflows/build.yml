@@ -1,5 +1,9 @@
 name: Android release build
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 on:
   push:
     branches: [main]
@@ -44,14 +48,47 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Download release APK
         uses: actions/download-artifact@v4
         with:
           name: zhuiju-release-apk
           path: release-apk
 
+      - name: Verify APK and generate latest.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          test -s release-apk/app-release.apk
+          PREV=$(git tag --sort=-v:refname | grep -vx "$TAG" | head -n1 || true)
+          if [ -n "$PREV" ]; then CHANGELOG=$(git log "$PREV..HEAD" --pretty='- %s' --no-merges); else CHANGELOG=$(git log -5 --pretty='- %s' --no-merges); fi
+          python3 scripts/generate_latest.py --apk release-apk/app-release.apk --tag "$TAG" --repo "$GITHUB_REPOSITORY" --changelog "$CHANGELOG"
+
       - name: Publish tagged release
         uses: softprops/action-gh-release@v2
         with:
-          files: release-apk/app-release.apk
+          name: 追剧日历 ${{ github.ref_name }}
+          files: |
+            release-apk/app-release.apk
+            site/latest.json
           generate_release_notes: true
+          make_latest: true
+
+      - name: Check Cloudflare secrets
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          test -n "$CF_TOKEN" || { echo "::error::Missing CLOUDFLARE_API_TOKEN secret"; exit 1; }
+          test -n "$CF_ACCOUNT" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID secret"; exit 1; }
+
+      - name: Deploy Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy site --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT || 'zhuiju-calendar' }} --branch=main
