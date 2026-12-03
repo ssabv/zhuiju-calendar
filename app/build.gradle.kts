@@ -12,17 +12,17 @@ android {
         applicationId = "app.zhuiju.nativeapp"
         minSdk = 26
         targetSdk = 35
-        versionCode = providers.gradleProperty("versionCode").orElse("29").get().toInt()
-        versionName = providers.gradleProperty("versionName").orElse("0.1.29").get()
+        versionCode = providers.gradleProperty("versionCode").orElse("30").get().toInt()
+        versionName = providers.gradleProperty("versionName").orElse("0.1.30").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val tmdbBaseUrl = providers.gradleProperty("tmdbBaseUrl")
             .orElse(providers.environmentVariable("TMDB_BASE_URL"))
-            .orElse("https://api.themoviedb.org/3").get()
+            .orElse("https://proxy.942695.xyz/tmdb").get()
         val tmdbToken = providers.gradleProperty("tmdbAccessToken")
             .orElse(providers.environmentVariable("TMDB_ACCESS_TOKEN")).orElse("").get()
         val tvdbBaseUrl = providers.gradleProperty("tvdbBaseUrl")
             .orElse(providers.environmentVariable("TVDB_BASE_URL"))
-            .orElse("https://api4.thetvdb.com/v4").get()
+            .orElse("https://proxy.942695.xyz/tvdb").get()
         val tvdbApiKey = providers.gradleProperty("tvdbApiKey")
             .orElse(providers.environmentVariable("TVDB_API_KEY")).orElse("").get()
         buildConfigField("String", "TMDB_BASE_URL", "\"${tmdbBaseUrl.quoteBuildConfig()}\"")
