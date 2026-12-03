@@ -1,4 +1,4 @@
-# 追剧 · ZhuijuNative
+# 追剧日历
 
 一个以 Jetpack Compose 构建的 Android 追剧与播出日历应用。使用 TMDB 查找影视资料，在本地管理订阅、观看进度与播出安排。
 
@@ -57,4 +57,4 @@ export TVDB_API_KEY="你的 TVDB API key"
 
 推送 `v*` 标签（标签须与应用 `versionName` 一致，如 `v0.1.29`）后，GitHub Actions 会构建 release APK、创建或更新 GitHub Release、生成 `site/latest.json` 并部署 Cloudflare Pages。普通 `main` 推送只构建，不发布正式版。
 
-仓库 Secrets 需配置 `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`；可选仓库变量 `CLOUDFLARE_PAGES_PROJECT`（默认 `zhuiju-calendar`）。
+仓库 Secrets 需配置 `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`；可选仓库变量 `CLOUDFLARE_PAGES_PROJECT`（默认 `zjcal`）。

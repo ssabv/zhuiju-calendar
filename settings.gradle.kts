@@ -27,5 +27,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ZhuijuNative"
+rootProject.name = "追剧日历"
 include(":app")
