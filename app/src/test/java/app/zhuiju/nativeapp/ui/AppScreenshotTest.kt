@@ -48,10 +48,9 @@ class AppScreenshotTest {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             ZhuijuTheme {
-                val backdrop = rememberLayerBackdrop()
                 Box(Modifier.fillMaxSize()) {
                     CompositionLocalProvider(LocalLiquidBackdrop provides null) {
-                        Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
+                        Box(Modifier.fillMaxSize()) {
                             AppBackground()
                             when (tab) {
                                 MainTab.HOME -> HomeScreen(state, onRefresh = {}, onOpen = {})
@@ -65,7 +64,7 @@ class AppScreenshotTest {
                             )
                         }
                     }
-                    CompositionLocalProvider(LocalLiquidBackdrop provides backdrop) {
+                    CompositionLocalProvider(LocalLiquidBackdrop provides null) {
                         Box(Modifier.align(Alignment.BottomCenter)) {
                             LiquidDock(
                                 selected = tab,
