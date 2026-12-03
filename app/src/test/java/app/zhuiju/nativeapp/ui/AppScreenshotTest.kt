@@ -59,7 +59,7 @@ class AppScreenshotTest {
         val outputDirectory = File(requireNotNull(System.getProperty("zhuiju.screenshot.output")))
         outputDirectory.mkdirs()
         val outputFile = File(outputDirectory, "$fileName.png")
-        composeRule.onRoot().captureRoboImage(outputFile.absolutePath)
+        composeRule.onRoot().captureRoboImage(outputFile)
         assertTrue("Screenshot was not written: $outputFile", outputFile.isFile && outputFile.length() > 0)
     }
 
