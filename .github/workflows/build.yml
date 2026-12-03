@@ -69,6 +69,7 @@ jobs:
           test -s release-apk/app-release.apk
           PREV=$(git tag --sort=-v:refname | grep -vx "$TAG" | head -n1 || true)
           if [ -n "$PREV" ]; then CHANGELOG=$(git log "$PREV..HEAD" --pretty='- %s' --no-merges); else CHANGELOG=$(git log -5 --pretty='- %s' --no-merges); fi
+          cp release-apk/app-release.apk site/app-release.apk
           python3 scripts/generate_latest.py --apk release-apk/app-release.apk --tag "$TAG" --repo "$GITHUB_REPOSITORY" --changelog "$CHANGELOG"
 
       - name: Publish tagged release

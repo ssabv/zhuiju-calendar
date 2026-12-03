@@ -3,7 +3,7 @@
   "versionCode": 29,
   "releaseDate": "2026-12-03T17:56:46Z",
   "changelog": "追剧日历 0.1.29",
-  "apkUrl": "https://github.com/ssabv/zhuiju-calendar/releases/download/v0.1.29/app-release.apk",
+  "apkUrl": "https://zjcal.pages.dev/app-release.apk",
   "apkSize": 2519544,
   "packageName": "app.zhuiju.nativeapp",
   "minSdk": 26,

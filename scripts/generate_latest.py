@@ -18,7 +18,7 @@ data={
  'version':version,'versionCode':int(code),
  'releaseDate':datetime.now(timezone.utc).isoformat().replace('+00:00','Z'),
  'changelog':a.changelog.strip() or f'追剧日历 {version}',
- 'apkUrl':f'https://github.com/{a.repo}/releases/download/{a.tag}/app-release.apk',
+ 'apkUrl':'https://zjcal.pages.dev/app-release.apk',
  'apkSize':os.path.getsize(a.apk),'sha256':hashlib.sha256(open(a.apk,'rb').read()).hexdigest(),'packageName':package,
  'minSdk':int(sdk) if sdk else None,
  'minAndroidVersion':('Android '+android.get(int(sdk),sdk)) if sdk else None,
