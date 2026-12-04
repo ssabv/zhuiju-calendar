@@ -5,18 +5,21 @@ jobs:
   inspect:
     runs-on: ubuntu-latest
     steps:
-      - name: Find worker serving proxy.942695.xyz and its binding names
+      - name: Binding and env names of shiny-feather-4601 (no values)
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          ZONE: 7014547f4f6fece635d47a38a9137415
         run: |
           set -e
-          echo "== routes =="
+          echo "== bindings =="
           curl -s -H "Authorization: Bearer $CF_TOKEN" \
-            "https://api.cloudflare.com/client/v4/zones/$ZONE/workers/routes" \
-            | python3 -c "import sys,json; d=json.load(sys.stdin); [print(r.get('pattern'),'->',r.get('script')) for r in d.get('result') or []]; print(d.get('errors'))"
-          echo "== custom domains =="
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/shiny-feather-4601/bindings" \
+            | python3 -c "import sys,json; d=json.load(sys.stdin); [print(b.get('type'),b.get('name')) for b in d.get('result') or []]; print(d.get('errors'))"
+          echo "== env names referenced in script =="
           curl -s -H "Authorization: Bearer $CF_TOKEN" \
-            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/domains" \
-            | python3 -c "import sys,json; d=json.load(sys.stdin); [print(r.get('hostname'),'->',r.get('service')) for r in d.get('result') or []]; print(d.get('errors'))"
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/shiny-feather-4601/content" \
+            | grep -oE "env\.[A-Z_][A-Z0-9_]*" | sort -u
+          echo "== routes handled (path literals) =="
+          curl -s -H "Authorization: Bearer $CF_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/shiny-feather-4601/content" \
+            | grep -oE "'/[a-z0-9/_-]*'|\"/[a-z0-9/_-]*\"" | sort -u | head -30
