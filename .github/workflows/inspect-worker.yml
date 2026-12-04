@@ -20,5 +20,5 @@ jobs:
             if [ "$code" = "200" ] && [ "$(wc -c < /tmp/w.out)" -gt 500 ]; then cp /tmp/w.out /tmp/w.js; fi
           done
           if [ -f /tmp/w.js ]; then
-            grep -oE ".{50}(TMDB_KEY|TVDB_KEY|api_key|Authorization|Bearer|apikey).{50}" /tmp/w.js | sed 's/[A-Za-z0-9_.-]\{24,\}/<redacted>/g' | head -20
+            sed 's/[A-Za-z0-9_.-]\{24,\}/<redacted>/g' /tmp/w.js
           fi
