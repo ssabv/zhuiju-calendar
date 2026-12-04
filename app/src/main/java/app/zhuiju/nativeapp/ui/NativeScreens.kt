@@ -32,6 +32,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -42,6 +44,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
@@ -65,7 +68,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,6 +102,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 @Composable
@@ -236,6 +242,8 @@ private fun HomeScreen(
         .sortedWith(compareBy({ it.second.date }, { it.second.time.orEmpty() }, { it.second.season }, { it.second.episode }))
     val todayCount = counts[today] ?: 0
     val trackedCount = activeTrackingCount(state.library)
+    val upcomingDays = ChronoUnit.DAYS.between(selectedDay, window.last()).toInt().coerceAtLeast(0)
+    val upcomingTitle = if (upcomingDays > 0) "接下来 $upcomingDays 天" else "后续排期"
 
     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -279,7 +287,7 @@ private fun HomeScreen(
                     AiringCard(row.first, row.second, onClick = { onOpen(row.first) })
                 }
             }
-            item { SectionHeader("接下来 7 天", "${upcoming.size} 集") }
+            item { SectionHeader(upcomingTitle, "${upcoming.size} 集") }
             if (upcoming.isEmpty()) {
                 item { EmptyState("暂无近期排期", "当前订阅剧集的未来七天没有已公布的播出日期。") }
             } else {
@@ -343,7 +351,11 @@ private fun DateRail(
                         .weight(1f)
                         .clip(RoundedCornerShape(16.dp))
                         .background(if (active) Ink else Color.Transparent)
-                        .clickable { onSelect(day) }
+                        .selectable(
+                            selected = active,
+                            role = Role.Tab,
+                            onClick = { onSelect(day) },
+                        )
                         .padding(vertical = 9.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -411,15 +423,9 @@ private fun DiscoverScreen(
                     },
                     trailingIcon = {
                         if (searching) {
-                            Text(
-                                "✕",
-                                color = Faint,
-                                fontSize = 14.sp,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable { onSearch("") }
-                                    .padding(6.dp),
-                            )
+                            IconButton(onClick = { onSearch("") }) {
+                                Icon(CloseIcon, contentDescription = "清除搜索", tint = Faint, modifier = Modifier.size(18.dp))
+                            }
                         }
                     },
                     placeholder = { Text("搜索剧名、电影名或英文原名", color = Faint, fontSize = 13.sp) },
@@ -449,7 +455,11 @@ private fun DiscoverScreen(
                 }
             }
             items(results, key = { "discover-${it.key}" }) { item ->
-                MediaRow(item, onClick = { onOpen(item) })
+                MediaRow(
+                    item,
+                    onClick = { onOpen(item) },
+                    subscribed = state.library.entries[item.key]?.let { it.tracked && !it.dropped } == true,
+                )
             }
             item {
                 Text(
@@ -503,14 +513,16 @@ private fun CalendarScreen(
                         )
                         Text("${inMonth.size} 集排期", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
                     }
-                    CircleArrow("‹") {
-                        month = month.minusMonths(1)
-                        selectedDate = month.atDay(1)
+                    CircleArrow(ChevronLeftIcon, "上个月") {
+                        val target = month.minusMonths(1)
+                        month = target
+                        selectedDate = if (YearMonth.from(today) == target) today else target.atDay(1)
                     }
                     Spacer(Modifier.width(8.dp))
-                    CircleArrow("›") {
-                        month = month.plusMonths(1)
-                        selectedDate = month.atDay(1)
+                    CircleArrow(ChevronRightIcon, "下个月") {
+                        val target = month.plusMonths(1)
+                        month = target
+                        selectedDate = if (YearMonth.from(today) == target) today else target.atDay(1)
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -556,17 +568,17 @@ private fun CalendarScreen(
 }
 
 @Composable
-private fun CircleArrow(glyph: String, onClick: () -> Unit) {
+private fun CircleArrow(icon: ImageVector, label: String, onClick: () -> Unit) {
     Box(
         Modifier
-            .size(36.dp)
+            .size(40.dp)
             .clip(CircleShape)
             .background(CardWhite)
             .border(1.dp, Line, CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(onClickLabel = label, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(glyph, color = Ink, fontSize = 20.sp, lineHeight = 20.sp)
+        Icon(icon, contentDescription = null, tint = Ink, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -579,18 +591,28 @@ private fun DayCell(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    Box(modifier.height(44.dp), contentAlignment = Alignment.Center) {
+    Box(
+        modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(
+                enabled = date != null,
+                onClickLabel = date?.let { "${it.monthValue}月${it.dayOfMonth}日" },
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
         if (date != null) {
             val active = date == selected
             val isToday = date == today
             val hasEvents = (eventDays[date] ?: 0) > 0
             Box(
                 Modifier
-                    .size(34.dp)
+                    .size(32.dp)
                     .clip(CircleShape)
                     .background(if (active) Ink else Color.Transparent)
-                    .then(if (isToday && !active) Modifier.border(1.5.dp, Accent, CircleShape) else Modifier)
-                    .clickable { onClick() },
+                    .then(if (isToday && !active) Modifier.border(1.5.dp, Accent, CircleShape) else Modifier),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -600,14 +622,14 @@ private fun DayCell(
                         isToday -> AccentDeep
                         else -> InkSoft
                     },
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
                     fontWeight = if (active || isToday) FontWeight.SemiBold else FontWeight.Normal,
                 )
             }
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 6.dp)
+                    .padding(bottom = 1.dp)
                     .size(4.dp)
                     .clip(CircleShape)
                     .background(if (hasEvents) Accent else Color.Transparent),
@@ -630,6 +652,12 @@ private fun LibraryScreen(
     var filter by remember { mutableStateOf(LibraryFilter.SUBSCRIBED) }
     val activeCount = activeTrackingCount(library)
     val totalMinutes = library.items.values.sumOf { item -> watchedMinutes(item, library.progress[item.key]) }
+    val watchLabel = when {
+        totalMinutes <= 0 -> "已看 0 分钟"
+        totalMinutes < 60 -> "已看 $totalMinutes 分钟"
+        totalMinutes % 60 == 0 -> "已看 ${totalMinutes / 60} 小时"
+        else -> "已看 ${totalMinutes / 60} 小时 ${totalMinutes % 60} 分"
+    }
     val cards = library.items.values.mapNotNull { item ->
         val entry = library.entries[item.key] ?: Entry()
         val progress = library.progress[item.key]
@@ -654,7 +682,7 @@ private fun LibraryScreen(
             ScreenHeader(
                 "LIBRARY",
                 "我的追剧",
-                "订阅 $activeCount/${ZhuijuViewModel.FREE_TRACK_LIMIT} 部 · 已看 ${totalMinutes / 60} 小时 ${totalMinutes % 60} 分",
+                "订阅 $activeCount/${ZhuijuViewModel.FREE_TRACK_LIMIT} 部 · $watchLabel",
             )
         }
         item { FilterBar(filter) { filter = it } }
@@ -678,6 +706,7 @@ private fun LibraryScreen(
                 item,
                 onClick = { onOpen(item) },
                 progress = if (item.kind == MediaKind.SHOW) fraction else null,
+                progressLabel = if (item.kind == MediaKind.SHOW && totalEpisodes > 0) "$watched/$totalEpisodes 集" else null,
             ) {
                 if (entry.dropped) {
                     TextButton(
@@ -687,15 +716,12 @@ private fun LibraryScreen(
                         Text("恢复", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 } else if (item.kind == MediaKind.SHOW) {
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("$watched 集", color = Muted, fontSize = 10.sp)
-                        if (entry.tracked) {
-                            TextButton(
-                                onClick = { onDrop(item) },
-                                colors = ButtonDefaults.textButtonColors(contentColor = Estimate),
-                            ) {
-                                Text("弃剧", fontSize = 12.sp)
-                            }
+                    if (entry.tracked) {
+                        TextButton(
+                            onClick = { onDrop(item) },
+                            colors = ButtonDefaults.textButtonColors(contentColor = Estimate),
+                        ) {
+                            Text("弃剧", fontSize = 12.sp)
                         }
                     }
                 }
@@ -711,6 +737,7 @@ private fun FilterBar(selected: LibraryFilter, onSelect: (LibraryFilter) -> Unit
             .fillMaxWidth()
             .clip(RoundedCornerShape(999.dp))
             .background(PaperDeep)
+            .selectableGroup()
             .padding(4.dp),
     ) {
         LibraryFilter.entries.forEach { option ->
@@ -721,7 +748,11 @@ private fun FilterBar(selected: LibraryFilter, onSelect: (LibraryFilter) -> Unit
                     .height(36.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(if (active) Ink else Color.Transparent)
-                    .clickable { onSelect(option) },
+                    .selectable(
+                        selected = active,
+                        role = Role.Tab,
+                        onClick = { onSelect(option) },
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -756,14 +787,14 @@ private fun DetailScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
-                        .size(36.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .background(CardWhite)
                         .border(1.dp, Line, CircleShape)
-                        .clickable(onClick = onBack),
+                        .clickable(onClickLabel = "返回", role = Role.Button, onClick = onBack),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("‹", color = Ink, fontSize = 20.sp, lineHeight = 20.sp)
+                    Icon(ChevronLeftIcon, contentDescription = null, tint = Ink, modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.width(10.dp))
                 Text("作品详情", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -772,7 +803,7 @@ private fun DetailScreen(
         item {
             AppCard(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                 Row(verticalAlignment = Alignment.Top) {
-                    Poster(item.posterUrl, item.title, Modifier.width(104.dp).height(150.dp))
+                    Poster(item.posterUrl, item.title, Modifier.width(104.dp).height(156.dp), corner = 14.dp)
                     Column(Modifier.weight(1f).padding(start = 14.dp)) {
                         Text(
                             item.title,
@@ -897,18 +928,29 @@ private fun DetailScreen(
                     PreferenceSwitch("新季尚未定档时提醒", entry.notifyUnscheduled) { onUnscheduledAlert(item, it) }
                 }
             }
-            val seasonRows = item.seasons.flatMap { season ->
-                listOf(null to season.number) + season.episodes.map { it to season.number }
-            }
-            items(seasonRows, key = { (episode, season) ->
-                if (episode == null) "season-$season" else "episode-$season-${episode.number}"
-            }) { (episode, season) ->
-                if (episode == null) {
-                    SectionHeader("第 $season 季", "${item.seasons.firstOrNull { it.number == season }?.episodes?.size ?: 0} 集")
-                } else {
-                    val watched = episode.number in progress.watchedBySeason[season].orEmpty()
-                    EpisodeProgressRow(episode, watched) {
-                        onWatched(item, season, episode.number, !watched)
+            items(item.seasons, key = { "season-${it.number}" }) { season ->
+                AppCard(Modifier.fillMaxWidth(), contentPadding = 0.dp) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "第 ${season.number} 季",
+                            color = Ink,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("${season.episodes.size} 集", color = Muted, fontSize = 11.sp)
+                    }
+                    season.episodes.forEachIndexed { index, episode ->
+                        if (index > 0) {
+                            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = Line, thickness = 1.dp)
+                        }
+                        val watched = episode.number in progress.watchedBySeason[season.number].orEmpty()
+                        EpisodeProgressRow(episode, watched) {
+                            onWatched(item, season.number, episode.number, !watched)
+                        }
                     }
                 }
             }
@@ -1077,37 +1119,38 @@ private fun EpisodeProgressRow(
     watched: Boolean,
     onToggle: () -> Unit,
 ) {
-    AppCard(Modifier.fillMaxWidth().clickable(onClick = onToggle), contentPadding = 10.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = watched, onCheckedChange = { onToggle() })
-            Column(Modifier.weight(1f).padding(start = 2.dp)) {
-                Text(
-                    "${episode.label}${episode.name.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty()}",
-                    color = Ink,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    listOfNotNull(episode.airDate, episode.runtimeMinutes?.let { "$it 分钟" })
-                        .joinToString(" · ").ifBlank { "尚未公布播出日期" },
-                    color = Muted,
-                    fontSize = 11.sp,
-                )
-            }
-            if (watched) {
-                Text(
-                    "已看",
-                    color = Confirm,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(ConfirmSoft)
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                )
-            }
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = watched, onCheckedChange = { onToggle() })
+        Column(Modifier.weight(1f).padding(start = 2.dp)) {
+            Text(
+                "${episode.label}${episode.name.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty()}",
+                color = Ink,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                listOfNotNull(episode.airDate, episode.runtimeMinutes?.let { "$it 分钟" })
+                    .joinToString(" · ").ifBlank { "尚未公布播出日期" },
+                color = Muted,
+                fontSize = 11.sp,
+            )
+        }
+        if (watched) {
+            Text(
+                "已看",
+                color = Confirm,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(ConfirmSoft)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
         }
     }
 }
