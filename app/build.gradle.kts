@@ -74,7 +74,8 @@ android {
     }
 }
 
-gradle.taskGraph.whenReady(org.gradle.api.Action<org.gradle.api.execution.TaskExecutionGraph> { taskGraph ->
+gradle.taskGraph.whenReady(object : org.gradle.api.Action<org.gradle.api.execution.TaskExecutionGraph> {
+    override fun execute(taskGraph: org.gradle.api.execution.TaskExecutionGraph) {
     val releaseBuildRequested = taskGraph.allTasks.any { task ->
         task.project == project && task.name in setOf("assembleRelease", "bundleRelease")
     }
@@ -88,6 +89,7 @@ gradle.taskGraph.whenReady(org.gradle.api.Action<org.gradle.api.execution.TaskEx
         if (!file(releaseKeystorePath!!).isFile) {
             throw GradleException("Release signing keystore was not found at RELEASE_KEYSTORE_PATH.")
         }
+    }
     }
 })
 
