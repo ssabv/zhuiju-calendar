@@ -4,6 +4,17 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val releaseKeystorePath = providers.environmentVariable("RELEASE_KEYSTORE_PATH").orNull
+val releaseStorePassword = providers.environmentVariable("RELEASE_KEYSTORE_PASSWORD").orNull
+val releaseKeyAlias = providers.environmentVariable("RELEASE_KEY_ALIAS").orNull
+val releaseKeyPassword = providers.environmentVariable("RELEASE_KEY_PASSWORD").orNull
+val missingReleaseSigningValues = mapOf(
+    "RELEASE_KEYSTORE_PATH" to releaseKeystorePath,
+    "RELEASE_KEYSTORE_PASSWORD" to releaseStorePassword,
+    "RELEASE_KEY_ALIAS" to releaseKeyAlias,
+    "RELEASE_KEY_PASSWORD" to releaseKeyPassword,
+).filterValues { it.isNullOrBlank() }.keys
+
 android {
     namespace = "app.zhuiju.nativeapp"
     compileSdk = 35
@@ -20,22 +31,26 @@ android {
             .orElse("https://proxy.942695.xyz/tmdb").get()
         val tmdbToken = providers.gradleProperty("tmdbAccessToken")
             .orElse(providers.environmentVariable("TMDB_ACCESS_TOKEN")).orElse("").get()
-        val tvdbBaseUrl = providers.gradleProperty("tvdbBaseUrl")
-            .orElse(providers.environmentVariable("TVDB_BASE_URL"))
-            .orElse("https://proxy.942695.xyz/tvdb").get()
-        val tvdbApiKey = providers.gradleProperty("tvdbApiKey")
-            .orElse(providers.environmentVariable("TVDB_API_KEY")).orElse("").get()
         buildConfigField("String", "TMDB_BASE_URL", "\"${tmdbBaseUrl.quoteBuildConfig()}\"")
         buildConfigField("String", "TMDB_ACCESS_TOKEN", "\"${tmdbToken.quoteBuildConfig()}\"")
-        buildConfigField("String", "TVDB_BASE_URL", "\"${tvdbBaseUrl.quoteBuildConfig()}\"")
-        buildConfigField("String", "TVDB_API_KEY", "\"${tvdbApiKey.quoteBuildConfig()}\"")
+    }
+
+    signingConfigs {
+        create("release") {
+            if (missingReleaseSigningValues.isEmpty()) {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseStorePassword!!
+                keyAlias = releaseKeyAlias!!
+                keyPassword = releaseKeyPassword!!
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -56,6 +71,23 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
+    }
+}
+
+gradle.taskGraph.whenReady { taskGraph ->
+    val releaseBuildRequested = taskGraph.allTasks.any {
+        it.project == project && it.name in setOf("assembleRelease", "bundleRelease")
+    }
+    if (releaseBuildRequested) {
+        if (missingReleaseSigningValues.isNotEmpty()) {
+            throw GradleException(
+                "Release builds require RELEASE_KEYSTORE_PATH, RELEASE_KEYSTORE_PASSWORD, " +
+                    "RELEASE_KEY_ALIAS, and RELEASE_KEY_PASSWORD. Missing: ${missingReleaseSigningValues.joinToString()}.",
+            )
+        }
+        if (!file(releaseKeystorePath!!).isFile) {
+            throw GradleException("Release signing keystore was not found at RELEASE_KEYSTORE_PATH.")
+        }
     }
 }
 

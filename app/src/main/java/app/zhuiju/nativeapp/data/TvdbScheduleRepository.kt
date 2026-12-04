@@ -19,9 +19,6 @@ class TvdbScheduleRepository(
     private val relayBase: String = "https://proxy.942695.xyz/tvdb",
     private val tmdb: TmdbRepository = TmdbRepository(),
 ) {
-    private var cachedToken: String? = null
-    private var tokenExpiresAt: Long = 0
-
     suspend fun enrich(item: MediaItem, previous: MediaItem? = null): MediaItem = withContext(Dispatchers.IO) {
         if (item.kind != MediaKind.SHOW) return@withContext item
         val normalized = normalizeLuoEpisodes(item)
@@ -31,10 +28,9 @@ class TvdbScheduleRepository(
         val seriesId = LUO_XIAOHEI_TVDB_ID.takeIf { item.key == LUO_XIAOHEI_KEY } ?: item.externalTvdbId
         if (seriesId == null || base.seasons.all { it.episodes.isEmpty() }) return@withContext fallback
 
-        val token = attempt { login() } ?: return@withContext fallback
-        val series = attempt { request("/series/$seriesId/extended", token).optJSONObject("data") }
+        val series = attempt { request("/series/$seriesId/extended").optJSONObject("data") }
             ?: return@withContext fallback
-        val episodes = attempt { loadEpisodes(seriesId, token) } ?: return@withContext fallback
+        val episodes = attempt { loadEpisodes(seriesId) } ?: return@withContext fallback
         if (episodes.isEmpty()) return@withContext fallback
 
         val differsFromFlatOrder = base.seasons.singleOrNull()?.number == 1 && episodes.keys.any { it.first > 1 }
@@ -57,11 +53,11 @@ class TvdbScheduleRepository(
         applyTvdbSchedule(ordered, episodes, airTime, zone, retainCachedSchedule(ordered, previous))
     }
 
-    private fun loadEpisodes(seriesId: Int, token: String): Map<Pair<Int, Int>, Episode> {
+    private fun loadEpisodes(seriesId: Int): Map<Pair<Int, Int>, Episode> {
         val episodesByKey = mutableMapOf<Pair<Int, Int>, Episode>()
         var page = 0
         while (page < 20) {
-            val response = request("/series/$seriesId/episodes/default?page=$page", token)
+            val response = request("/series/$seriesId/episodes/default?page=$page")
             val episodes = response.optJSONObject("data")?.optJSONArray("episodes") ?: break
             if (episodes.length() == 0) break
             for (index in 0 until episodes.length()) {
@@ -85,30 +81,14 @@ class TvdbScheduleRepository(
         return episodesByKey
     }
 
-    private fun login(): String {
-        if (!cachedToken.isNullOrBlank() && System.currentTimeMillis() < tokenExpiresAt) return cachedToken!!
-        val token = request("/login", body = "{}")
-            .optJSONObject("data")?.optString("token")
-            ?.takeIf(String::isNotBlank) ?: throw IllegalStateException("TVDB 登录未返回访问令牌")
-        cachedToken = token
-        tokenExpiresAt = System.currentTimeMillis() + 20L * 24 * 60 * 60 * 1_000
-        return token
-    }
-
-    private fun request(path: String, token: String? = null, body: String? = null): JSONObject {
+    private fun request(path: String): JSONObject {
         val connection = (URL(relayBase.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
-            requestMethod = if (body == null) "GET" else "POST"
+            requestMethod = "GET"
             connectTimeout = 12_000
             readTimeout = 20_000
             setRequestProperty("Accept", "application/json")
-            token?.let { setRequestProperty("Authorization", "Bearer $it") }
-            if (body != null) {
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-            }
         }
         try {
-            if (body != null) connection.outputStream.bufferedWriter(StandardCharsets.UTF_8).use { it.write(body) }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()

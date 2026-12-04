@@ -59,7 +59,7 @@ fetch('latest.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error(r.stat
  $('sha256').textContent=d.sha256||'-';
  $('changelog').textContent=d.changelog||'暂无更新日志';
  const a=$('download');a.href=d.apkUrl;a.removeAttribute('aria-disabled');
-}).catch(()=>{$('status').textContent='版本信息加载失败，请稍后刷新重试。';$('sha256').textContent=d.sha256||'-';
+}).catch(()=>{$('status').textContent='版本信息加载失败，请稍后刷新重试。';$('sha256').textContent='-';
  $('changelog').textContent='加载失败';});
 </script>
 </body>

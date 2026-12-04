@@ -383,7 +383,7 @@ internal fun MediaRow(
                 }
                 item.rating?.takeIf { it > 0 }?.let { rating ->
                     Spacer(Modifier.height(5.dp))
-                    Text("★ ${"%.1f".format(rating)}", color = Estimate, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text("★ ${"%.1f".format(Locale.ROOT, rating)}", color = Estimate, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 }
             }
             trailing?.invoke()

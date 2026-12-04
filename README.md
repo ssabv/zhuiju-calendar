@@ -10,6 +10,8 @@
 - 追踪连续剧集播出日期，并显示设备本地时区下的预计时间。
 - 通过 Android DataStore 在设备本地保存片库与观看进度。
 
+Android 系统备份仅包含 DataStore 文件（片库内容、观看进度和上次刷新时间），不包含其他应用文件或系统日历事件。
+
 ## 截图
 
 | 首页 | 日历 | 我的 |
@@ -26,23 +28,15 @@ bash ./gradlew testDebugUnitTest assembleRelease
 
 APK 输出位置：`app/build/outputs/apk/release/app-release.apk`。
 
-应用构建不要求仓库中包含 API 凭据。需要使用在线影视资料时，请自行从 [TMDB](https://www.themoviedb.org/settings/api) 获取 API Read Access Token，并在本地构建前设置环境变量：
+Release 构建需要固定的签名 keystore。GitHub Actions 使用仓库 Secrets `RELEASE_KEYSTORE_BASE64`（keystore 文件的 Base64 内容）、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS` 和 `RELEASE_KEY_PASSWORD`，并仅在 runner 临时目录中还原 keystore。缺少任一项时 release 构建会明确失败；debug 构建无需这些 Secrets。不要将 keystore 提交到仓库。
 
-```bash
-export TMDB_ACCESS_TOKEN="你的 TMDB Read Access Token"
-```
+应用默认通过内置 relay 获取 TMDB 资料和 TVDB 播出日程，用户构建或使用应用都不需要自备 API key。TVDB 登录和真实凭据仅由 relay Worker 在服务端处理；为兼容旧版客户端，`/tvdb/login` 仅返回占位 token。Worker Secrets 名称为 `TVDB_API_KEY` 和 `TMDB_API_READ_ACCESS_TOKEN`。开发者如主动绕过 relay 直连 TMDB，可配置 `TMDB_BASE_URL` 和 `TMDB_ACCESS_TOKEN`；注入构建的 TMDB token 会进入 APK，不要分发含有个人凭据的构建产物。
 
-若需使用 TVDB 播出日程增强功能，还需自行取得 TVDB API key 并设置：
-
-```bash
-export TVDB_API_KEY="你的 TVDB API key"
-```
-
-可选的 `TMDB_BASE_URL` 和 `TVDB_BASE_URL` 环境变量可用于指定 API 地址；默认分别为 TMDB 与 TVDB 官方 API。不要将密钥、签名文件或包含个人凭据的构建产物提交到仓库。注入构建的凭据会进入 APK，切勿分发含有个人 API 凭据的 APK。
+`worker/proxy.js` 是 relay Worker 源码，本次修改不会部署它或更改现有 Cloudflare Pages 工作流。发布不再携带客户端 TVDB token 的新 APK 前，必须先或同时将此 Worker 部署到现有 relay 域名并配置路由和 Secrets；否则 TVDB 日程增强会失败。
 
 ## GitHub Actions
 
-`.github/workflows/build.yml` 在推送分支或标签时运行单元测试并构建 debug APK。每次运行都会上传 APK artifact；推送标签时还会创建 GitHub Release 并附上 APK。工作流不需要或配置任何 TMDB/TVDB 凭据。
+`.github/workflows/build.yml` 仅通过 `workflow_dispatch` 手动触发，运行单元测试并构建 release APK。只有在 `v*` 标签上手动运行并勾选 `publish` 输入时，才会创建 GitHub Release、生成 `latest.json` 并部署 Cloudflare Pages；推送分支或标签不会自动触发发布。`.github/workflows/deploy-pages.yml` 也仅手动触发，用于单独部署 Pages。
 
 ## 第三方数据与免责声明
 
@@ -53,8 +47,8 @@ export TVDB_API_KEY="你的 TVDB API key"
 ## 许可
 
 本项目代码以 [MIT License](LICENSE) 发布。MIT 许可不涵盖 TMDB、TVDB 或其他第三方拥有的资料、图片、商标及服务。
-## 自动发布
+## 发布与部署
 
-推送 `v*` 标签（标签须与应用 `versionName` 一致，如 `v0.1.29`）后，GitHub Actions 会构建 release APK、创建或更新 GitHub Release、生成 `site/latest.json` 并部署 Cloudflare Pages。普通 `main` 推送只构建，不发布正式版。
+在 GitHub Actions 手动运行 `Android release build` workflow，并选择 `v*` 标签（标签须与应用 `versionName` 一致，如 `v0.1.29`）；只有勾选 `publish` 才会创建或更新 GitHub Release、生成 `site/latest.json` 并部署 Cloudflare Pages。普通推送不会触发构建或发布。
 
 仓库 Secrets 需配置 `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`；可选仓库变量 `CLOUDFLARE_PAGES_PROJECT`（默认 `zjcal`）。

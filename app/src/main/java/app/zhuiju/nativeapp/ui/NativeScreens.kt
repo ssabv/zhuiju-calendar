@@ -801,7 +801,7 @@ private fun DetailScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("★", color = Accent, fontSize = 13.sp)
                                 Spacer(Modifier.width(3.dp))
-                                Text("%.1f".format(rating), color = InkSoft, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                Text("%.1f".format(Locale.ROOT, rating), color = InkSoft, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                 Spacer(Modifier.width(6.dp))
                                 Text("TMDB 评分", color = Faint, fontSize = 10.sp)
                             }

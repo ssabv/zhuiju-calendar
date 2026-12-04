@@ -88,6 +88,7 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
     private val store = LibraryStore(application)
     private val calendarSync = SystemCalendarSync(application)
     private val calendarSyncMutex = Mutex()
+    private val snapshotSaveMutex = Mutex()
     private val tmdb = TmdbRepository()
     private val tvdb = TvdbScheduleRepository(tmdb = tmdb)
     private val mutableState = MutableStateFlow(ZhuijuUiState())
@@ -98,12 +99,14 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
     private var detailJob: Job? = null
     private var calendarSyncJob: Job? = null
     private var libraryLoaded = false
+    private var persistedLibrary = LibrarySnapshot()
     private val libraryReady = CompletableDeferred<Unit>()
 
     init {
         viewModelScope.launch {
             store.snapshots.collect { snapshot ->
                 libraryLoaded = true
+                persistedLibrary = snapshot
                 libraryReady.complete(Unit)
                 mutableState.update { it.copy(library = snapshot) }
                 scheduleCalendarSync(snapshot)
@@ -242,15 +245,13 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
                 snapshot.copy(
                     entries = snapshot.entries + (item.key to existing.copy(tracked = false, remind = false)),
                 ),
-            )
-            showMessage("已取消订阅，观看记录仍会保留")
+            ) { showMessage("已取消订阅，观看记录仍会保留") }
             return
         }
         val storedItem = snapshot.items[item.key] ?: item
         when (val result = subscribe(snapshot, storedItem, limit = FREE_TRACK_LIMIT)) {
             is SubscribeResult.Added -> {
-                saveSnapshot(result.snapshot)
-                showMessage("已加入订阅列表")
+                saveSnapshot(result.snapshot) { showMessage("已加入订阅列表") }
             }
             SubscribeResult.AtLimit -> showMessage("已达订阅上限（$FREE_TRACK_LIMIT 部）")
             SubscribeResult.AlreadyTracking -> Unit
@@ -280,8 +281,7 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
 
     fun drop(item: MediaItem) {
         val snapshot = mutableState.value.library.copy(items = mutableState.value.library.items + (item.key to item))
-        saveSnapshot(markDropped(snapshot, item.key))
-        showMessage("已弃剧，观看记录已保留")
+        saveSnapshot(markDropped(snapshot, item.key)) { showMessage("已弃剧，观看记录已保留") }
     }
 
     fun restore(item: MediaItem) {
@@ -330,10 +330,26 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
         saveSnapshot(snapshot.withRefreshedItem(item))
     }
 
-    private fun saveSnapshot(snapshot: LibrarySnapshot) {
+    private fun saveSnapshot(snapshot: LibrarySnapshot, onSaved: () -> Unit = {}) {
         mutableState.update { it.copy(library = snapshot) }
-        viewModelScope.launch { runCatching { store.save(snapshot) } }
-        scheduleCalendarSync(snapshot)
+        viewModelScope.launch {
+            snapshotSaveMutex.withLock {
+                try {
+                    store.save(snapshot)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Throwable) {
+                    mutableState.update { current ->
+                        if (current.library == snapshot) current.copy(library = persistedLibrary) else current
+                    }
+                    showMessage("保存失败，本次更改未保存，请重试")
+                    return@withLock
+                }
+                persistedLibrary = snapshot
+                scheduleCalendarSync(snapshot)
+                onSaved()
+            }
+        }
     }
 
     private fun scheduleCalendarSync(snapshot: LibrarySnapshot) {
