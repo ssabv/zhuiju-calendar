@@ -5,13 +5,20 @@ jobs:
   inspect:
     runs-on: ubuntu-latest
     steps:
-      - name: How existing worker uses TMDB_KEY/TVDB_KEY (values redacted)
+      - name: Fetch existing worker script, show key usage redacted
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          set -e
-          curl -s -H "Authorization: Bearer $CF_TOKEN" -H "Accept: application/javascript" \
-            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/shiny-feather-4601/content" -o /tmp/w.js
-          wc -c /tmp/w.js; head -c 200 /tmp/w.js | tr -d '\0' | sed 's/[A-Za-z0-9_-]\{20,\}/<redacted>/g'; echo
-          grep -oE ".{60}(TMDB_KEY|TVDB_KEY|api_key|Authorization|Bearer).{60}" /tmp/w.js | sed 's/[A-Za-z0-9_-]\{20,\}/<redacted>/g' | head -20
+          for u in \
+            "workers/scripts/shiny-feather-4601" \
+            "workers/services/shiny-feather-4601/environments/production/content" \
+            "workers/services/shiny-feather-4601" ; do
+            code=$(curl -s -o /tmp/w.out -w "%{http_code}" -H "Authorization: Bearer $CF_TOKEN" -H "Accept: application/javascript" \
+              "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/$u")
+            echo "$u -> $code $(wc -c < /tmp/w.out) bytes"
+            if [ "$code" = "200" ] && [ "$(wc -c < /tmp/w.out)" -gt 500 ]; then cp /tmp/w.out /tmp/w.js; fi
+          done
+          if [ -f /tmp/w.js ]; then
+            grep -oE ".{50}(TMDB_KEY|TVDB_KEY|api_key|Authorization|Bearer|apikey).{50}" /tmp/w.js | sed 's/[A-Za-z0-9_.-]\{24,\}/<redacted>/g' | head -20
+          fi
