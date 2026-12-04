@@ -4,8 +4,8 @@ import app.zhuiju.nativeapp.domain.Episode
 import app.zhuiju.nativeapp.domain.MediaItem
 import app.zhuiju.nativeapp.domain.MediaKind
 import app.zhuiju.nativeapp.domain.Season
-import com.sun.net.httpserver.HttpServer
-import java.net.InetSocketAddress
+import java.net.ServerSocket
+import kotlin.concurrent.thread
 import java.nio.charset.StandardCharsets
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
@@ -127,22 +127,35 @@ class TvdbScheduleRepositoryTest {
         block: (String, List<Pair<String, String?>>) -> Unit,
     ) {
         val requests = mutableListOf<Pair<String, String?>>()
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-            createContext("/") { exchange ->
-                val path = exchange.requestURI.path + exchange.requestURI.rawQuery?.let { "?$it" }.orEmpty()
-                requests += path to exchange.requestHeaders.getFirst("Authorization")
-                val (status, body) = responseFor(path)
-                val bytes = body.toByteArray(StandardCharsets.UTF_8)
-                exchange.responseHeaders.add("Content-Type", "application/json")
-                exchange.sendResponseHeaders(status, bytes.size.toLong())
-                exchange.responseBody.use { it.write(bytes) }
+        val server = ServerSocket(0)
+        val worker = thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val socket = try { server.accept() } catch (_: Exception) { break }
+                socket.use {
+                    val reader = it.getInputStream().bufferedReader(StandardCharsets.UTF_8)
+                    val requestLine = reader.readLine() ?: return@use
+                    val path = requestLine.split(" ").getOrNull(1).orEmpty()
+                    var authorization: String? = null
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                        if (line.startsWith("Authorization:", ignoreCase = true)) {
+                            authorization = line.substringAfter(":").trim()
+                        }
+                    }
+                    synchronized(requests) { requests += path to authorization }
+                    val (status, body) = responseFor(path)
+                    val bytes = body.toByteArray(StandardCharsets.UTF_8)
+                    val head = "HTTP/1.1 $status OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+                    it.getOutputStream().apply { write(head.toByteArray(StandardCharsets.UTF_8)); write(bytes); flush() }
+                }
             }
         }
-        server.start()
         try {
-            block("http://127.0.0.1:${server.address.port}/tvdb", requests)
+            block("http://127.0.0.1:${server.localPort}/tvdb", requests)
         } finally {
-            server.stop(0)
+            server.close()
+            worker.join(1000)
         }
     }
 }
