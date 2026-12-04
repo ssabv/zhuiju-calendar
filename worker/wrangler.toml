@@ -1,0 +1,4 @@
+name = "shiny-feather-4601"
+main = "proxy.js"
+compatibility_date = "2026-12-02"
+keep_vars = true

@@ -13,7 +13,7 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: deploy worker/proxy.js --name shiny-feather-4601 --keep-vars --compatibility-date 2026-12-02
+          command: deploy --config worker/wrangler.toml
       - name: Smoke test relay (no secrets printed)
         run: |
           sleep 5
