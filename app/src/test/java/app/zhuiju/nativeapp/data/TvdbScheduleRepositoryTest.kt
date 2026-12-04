@@ -13,6 +13,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
 
 class TvdbScheduleRepositoryTest {
     private val shanghai = ZoneId.of("Asia/Shanghai")
@@ -38,7 +39,7 @@ class TvdbScheduleRepositoryTest {
             externalTvdbId = 123,
         )
 
-        val enriched = TvdbScheduleRepository(relayBase).enrich(item)
+        val enriched = runBlocking { TvdbScheduleRepository(relayBase).enrich(item) }
 
         assertEquals("2026-03-01", enriched.seasons.single().episodes.single().airDate)
         assertEquals(
@@ -65,7 +66,7 @@ class TvdbScheduleRepositoryTest {
             timeSource = "tvdb-estimated",
         )
 
-        val enriched = TvdbScheduleRepository(relayBase).enrich(current, previous)
+        val enriched = runBlocking { TvdbScheduleRepository(relayBase).enrich(current, previous) }
 
         assertEquals("2026-04-04", enriched.seasons.single().episodes.single().airDate)
         assertEquals("19:30", enriched.seasons.single().episodes.single().airTime)
