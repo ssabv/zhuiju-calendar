@@ -2,7 +2,7 @@ const TMDB_API_BASE = "https://api.themoviedb.org/3";
 const TVDB_API_BASE = "https://api4.thetvdb.com/v4";
 const LEGACY_TVDB_PLACEHOLDER_TOKEN = "relay-placeholder";
 const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_REQUESTS = 60;
+const RATE_LIMIT_MAX_REQUESTS = 300;
 const MAX_RATE_LIMIT_BUCKETS = 10_000;
 
 const rateLimitBuckets = new Map();
@@ -68,14 +68,16 @@ async function proxyTvdb(url, env) {
 }
 
 async function proxyTmdb(url, env) {
-    const token = env.TMDB_API_READ_ACCESS_TOKEN;
+    const token = env.TMDB_API_READ_ACCESS_TOKEN || env.TMDB_KEY;
     if (!token) return jsonResponse({ error: "TMDB relay is not configured" }, 503);
 
     const upstreamPath = url.pathname.slice("/tmdb".length);
-    const response = await fetch(`${TMDB_API_BASE}${upstreamPath}${url.search}`, {
-        method: "GET",
-        headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
-    });
+    const isReadToken = token.includes(".");
+    const upstreamUrl = new URL(`${TMDB_API_BASE}${upstreamPath}${url.search}`);
+    if (!isReadToken) upstreamUrl.searchParams.set("api_key", token);
+    const headers = { Accept: "application/json" };
+    if (isReadToken) headers.Authorization = `Bearer ${token}`;
+    const response = await fetch(upstreamUrl, { method: "GET", headers });
     return forwardResponse(response);
 }
 
@@ -89,14 +91,15 @@ function isAllowedTvdbPath(path, searchParams) {
 
 async function getTvdbToken(env) {
     if (cachedTvdbToken && Date.now() < tvdbTokenExpiresAt) return cachedTvdbToken;
-    if (!env.TVDB_API_KEY) throw new Error("TVDB relay is not configured");
+    const tvdbKey = env.TVDB_API_KEY || env.TVDB_KEY;
+    if (!tvdbKey) throw new Error("TVDB relay is not configured");
 
     if (!tvdbLoginPromise) {
         tvdbLoginPromise = (async () => {
             const response = await fetch(`${TVDB_API_BASE}/login`, {
                 method: "POST",
                 headers: { Accept: "application/json", "Content-Type": "application/json" },
-                body: JSON.stringify({ apikey: env.TVDB_API_KEY }),
+                body: JSON.stringify({ apikey: tvdbKey }),
             });
             if (!response.ok) throw new Error("TVDB login failed");
             const payload = await response.json();

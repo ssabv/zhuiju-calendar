@@ -70,12 +70,12 @@ test("TMDB requests use the fixed API origin and the Worker token", async () => 
         new Request("https://relay.example/tmdb/search/multi?query=example", {
             headers: { "CF-Connecting-IP": "198.51.100.25" },
         }),
-        { TMDB_API_READ_ACCESS_TOKEN: "tmdb-worker-token" },
+        { TMDB_API_READ_ACCESS_TOKEN: "tmdb.worker.token" },
     );
 
     assert.equal(response.status, 200);
     assert.equal(upstreamRequest.url, "https://api.themoviedb.org/3/search/multi?query=example");
-    assert.equal(upstreamRequest.init.headers.Authorization, "Bearer tmdb-worker-token");
+    assert.equal(upstreamRequest.init.headers.Authorization, "Bearer tmdb.worker.token");
 });
 
 test("unsupported TVDB pagination is rejected and requests are rate limited by IP", async () => {
@@ -90,12 +90,12 @@ test("unsupported TVDB pagination is rejected and requests are rate limited by I
     assert.equal(unsupported.status, 404);
 
     let lastResponse;
-    for (let index = 0; index < 61; index += 1) {
+    for (let index = 0; index < 301; index += 1) {
         lastResponse = await worker.fetch(
             new Request("https://relay.example/tmdb/trending/all/week", {
                 headers: { "CF-Connecting-IP": "198.51.100.30" },
             }),
-            { TMDB_API_READ_ACCESS_TOKEN: "tmdb-worker-token" },
+            { TMDB_API_READ_ACCESS_TOKEN: "tmdb.worker.token" },
         );
     }
     assert.equal(lastResponse.status, 429);

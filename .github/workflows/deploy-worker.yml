@@ -1,0 +1,27 @@
+name: Deploy relay worker
+on:
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test worker
+        run: node --test worker/proxy.test.mjs
+      - name: Deploy to existing relay worker, keep vars/bindings
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy worker/proxy.js --name shiny-feather-4601 --keep-vars --compatibility-date 2026-12-02
+      - name: Smoke test relay (no secrets printed)
+        run: |
+          sleep 5
+          echo "legacy login:"
+          curl -s -X POST https://proxy.942695.xyz/tvdb/login -H 'Content-Type: application/json' -d '{}'; echo
+          echo "tvdb series status:"
+          curl -s -o /tmp/tvdb.json -w "%{http_code}\n" "https://proxy.942695.xyz/tvdb/series/81189/extended"
+          head -c 200 /tmp/tvdb.json; echo
+          echo "tmdb status:"
+          curl -s -o /tmp/tmdb.json -w "%{http_code}\n" "https://proxy.942695.xyz/tmdb/search/multi?query=test"
+          head -c 200 /tmp/tmdb.json; echo
