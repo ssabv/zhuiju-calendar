@@ -87,6 +87,12 @@ internal fun ZhuijuUiState.withSearchQuery(query: String): ZhuijuUiState = copy(
     error = null,
 )
 
+internal fun ZhuijuUiState.withRankingLoadFailure(
+    ranking: DiscoverRanking,
+    error: String,
+    preload: Boolean,
+): ZhuijuUiState = if (preload) this else copy(rankingErrors = rankingErrors + (ranking to error))
+
 internal fun trackedShows(snapshot: LibrarySnapshot): List<MediaItem> = snapshot.entries.entries
     .asSequence()
     .filter { (_, entry) -> entry.tracked && !entry.dropped }
@@ -123,6 +129,7 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
     private val doubanRankings = DoubanRankingRepository(application.filesDir, tmdb)
     private val tvdb = TvdbScheduleRepository(tmdb = tmdb)
     private val mutableState = MutableStateFlow(ZhuijuUiState())
+    private val rankingLoadLock = Any()
     val state: StateFlow<ZhuijuUiState> = mutableState.asStateFlow()
 
     private var refreshJob: Job? = null
@@ -161,6 +168,9 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
         }
         refresh()
         loadTrending()
+        DiscoverRanking.entries.filter { it.collectionId != null }.forEach { ranking ->
+            loadRanking(ranking, preload = true)
+        }
     }
 
     fun syncSystemCalendar() {
@@ -234,35 +244,52 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectRanking(ranking: DiscoverRanking) {
         mutableState.update { it.copy(selectedRanking = ranking) }
-        if (ranking == DiscoverRanking.TRENDING || ranking in mutableState.value.loadedRankings ||
-            ranking in mutableState.value.loadingRankings
-        ) return
-        mutableState.update {
-            it.copy(
-                loadingRankings = it.loadingRankings + ranking,
-                rankingErrors = it.rankingErrors - ranking,
-            )
+        loadRanking(ranking, preload = false)
+    }
+
+    private fun loadRanking(ranking: DiscoverRanking, preload: Boolean) {
+        val collectionId = ranking.collectionId ?: return
+        val kind = ranking.kind ?: return
+        val shouldStart = synchronized(rankingLoadLock) {
+            val current = mutableState.value
+            if (ranking in current.loadedRankings || ranking in current.loadingRankings) {
+                false
+            } else {
+                mutableState.update {
+                    it.copy(
+                        loadingRankings = it.loadingRankings + ranking,
+                        rankingErrors = if (preload) it.rankingErrors else it.rankingErrors - ranking,
+                    )
+                }
+                true
+            }
         }
+        if (!shouldStart) return
+
         viewModelScope.launch {
-            val result = runCatchingCancellable {
-                doubanRankings.load(ranking.collectionId!!, ranking.kind!!)
-            }
-            result.onSuccess { items ->
-                mutableState.update {
-                    it.copy(
-                        rankingItems = it.rankingItems + (ranking to items),
-                        loadedRankings = it.loadedRankings + ranking,
-                    )
+            try {
+                val result = runCatchingCancellable { doubanRankings.load(collectionId, kind) }
+                result.onSuccess { items ->
+                    mutableState.update {
+                        it.copy(
+                            rankingItems = it.rankingItems + (ranking to items),
+                            loadedRankings = it.loadedRankings + ranking,
+                        )
+                    }
+                }.onFailure { error ->
+                    mutableState.update {
+                        it.withRankingLoadFailure(
+                            ranking,
+                            error.message ?: "榜单暂时无法加载",
+                            preload,
+                        )
+                    }
                 }
-            }.onFailure { error ->
+            } finally {
                 mutableState.update {
-                    it.copy(
-                        loadedRankings = it.loadedRankings + ranking,
-                        rankingErrors = it.rankingErrors + (ranking to (error.message ?: "榜单暂时无法加载")),
-                    )
+                    it.copy(loadingRankings = it.loadingRankings - ranking)
                 }
             }
-            mutableState.update { it.copy(loadingRankings = it.loadingRankings - ranking) }
         }
     }
 
