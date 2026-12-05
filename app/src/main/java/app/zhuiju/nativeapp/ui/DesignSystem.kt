@@ -60,6 +60,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -74,6 +75,7 @@ import app.zhuiju.nativeapp.domain.Airing
 import app.zhuiju.nativeapp.domain.MediaItem
 import app.zhuiju.nativeapp.domain.MediaKind
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -200,6 +202,55 @@ internal val PersonIcon: ImageVector by lazy {
     }.build()
 }
 
+internal val ChevronLeftIcon: ImageVector by lazy {
+    ImageVector.Builder("ChevronLeft", 24.dp, 24.dp, 24f, 24f).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(14.8f, 6.2f)
+            lineTo(9f, 12f)
+            lineTo(14.8f, 17.8f)
+        }
+    }.build()
+}
+
+internal val ChevronRightIcon: ImageVector by lazy {
+    ImageVector.Builder("ChevronRight", 24.dp, 24.dp, 24f, 24f).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(9.2f, 6.2f)
+            lineTo(15f, 12f)
+            lineTo(9.2f, 17.8f)
+        }
+    }.build()
+}
+
+internal val CloseIcon: ImageVector by lazy {
+    ImageVector.Builder("Close", 24.dp, 24.dp, 24f, 24f).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(6.4f, 6.4f)
+            lineTo(17.6f, 17.6f)
+            moveTo(17.6f, 6.4f)
+            lineTo(6.4f, 17.6f)
+        }
+    }.build()
+}
+
 internal enum class MainTab(val label: String, val icon: ImageVector) {
     HOME("主页", HomeIcon),
     DISCOVER("发现", SearchIcon),
@@ -306,20 +357,30 @@ internal fun SectionHeader(title: String, meta: String? = null, modifier: Modifi
 }
 
 @Composable
-internal fun Poster(url: String?, title: String, modifier: Modifier = Modifier) {
+internal fun Poster(
+    url: String?,
+    title: String,
+    modifier: Modifier = Modifier,
+    corner: Dp = 12.dp,
+) {
+    val shape = RoundedCornerShape(corner)
+    val context = LocalContext.current
     Box(
-        modifier.clip(RoundedCornerShape(14.dp)).background(PaperDeep),
+        modifier.clip(shape).background(PaperDeep),
         contentAlignment = Alignment.Center,
     ) {
         if (url != null) {
             AsyncImage(
-                model = url,
+                model = ImageRequest.Builder(context)
+                    .data(url)
+                    .crossfade(true)
+                    .build(),
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize(),
             )
         } else {
-            Box(Modifier.matchParentSize().border(1.dp, Line, RoundedCornerShape(14.dp)))
+            Box(Modifier.matchParentSize().border(1.dp, Line, shape))
             Text(title.firstOrNull()?.toString() ?: "影", color = Muted, fontSize = 20.sp, fontWeight = FontWeight.Medium)
         }
     }
@@ -328,7 +389,7 @@ internal fun Poster(url: String?, title: String, modifier: Modifier = Modifier) 
 @Composable
 internal fun PosterCard(item: MediaItem, onClick: () -> Unit) {
     Column(Modifier.width(116.dp).clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick)) {
-        Poster(item.posterUrl, item.title, Modifier.fillMaxWidth().height(158.dp))
+        Poster(item.posterUrl, item.title, Modifier.fillMaxWidth().height(174.dp), corner = 14.dp)
         Spacer(Modifier.height(8.dp))
         Text(
             item.title,
@@ -353,32 +414,56 @@ internal fun MediaRow(
     item: MediaItem,
     onClick: () -> Unit,
     progress: Float? = null,
+    progressLabel: String? = null,
+    subscribed: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     AppCard(Modifier.fillMaxWidth().clickable(onClick = onClick), contentPadding = 11.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Poster(item.posterUrl, item.title, Modifier.width(58.dp).height(82.dp))
+            Poster(item.posterUrl, item.title, Modifier.width(58.dp).height(87.dp), corner = 10.dp)
             Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp), verticalArrangement = Arrangement.Center) {
                 Text(item.title, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    listOfNotNull(
-                        if (item.kind == MediaKind.MOVIE) "电影" else "剧集",
-                        item.firstAirDate?.take(4),
-                        statusLabel(item.status),
-                    ).joinToString(" · "),
-                    color = Muted,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        listOfNotNull(
+                            if (item.kind == MediaKind.MOVIE) "电影" else "剧集",
+                            item.firstAirDate?.take(4),
+                            statusLabel(item.status),
+                        ).joinToString(" · "),
+                        color = Muted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (subscribed) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "已订阅",
+                            color = Confirm,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(ConfirmSoft)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
                 if (progress != null) {
                     Spacer(Modifier.height(7.dp))
-                    Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(PaperDeep)) {
-                        Box(
-                            Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(4.dp)
-                                .clip(RoundedCornerShape(2.dp)).background(Accent),
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(PaperDeep)) {
+                            Box(
+                                Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp)).background(Accent),
+                            )
+                        }
+                        progressLabel?.let {
+                            Spacer(Modifier.width(8.dp))
+                            Text(it, color = Muted, fontSize = 10.sp, maxLines = 1)
+                        }
                     }
                 }
                 item.rating?.takeIf { it > 0 }?.let { rating ->
@@ -407,7 +492,7 @@ internal fun AiringCard(item: MediaItem, airing: Airing, onClick: () -> Unit) {
     }
     AppCard(Modifier.fillMaxWidth().clickable(onClick = onClick), contentPadding = 12.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Poster(item.posterUrl, item.title, Modifier.width(44.dp).height(60.dp))
+            Poster(item.posterUrl, item.title, Modifier.width(44.dp).height(66.dp), corner = 10.dp)
             Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
                 Text(item.title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(3.dp))
