@@ -343,11 +343,15 @@ class DoubanRankingRepository(
                     } catch (error: IOException) {
                         candidate to error
                     }
-                    Triple(candidateKey, candidate, result.first, result.second)
+                    listOf(candidateKey, candidate, result.first, result.second)
                 }
             }.awaitAll()
         }
-        for ((candidateKey, candidate, withAlternatives, failure) in alternativeResults) {
+        for (entry in alternativeResults) {
+            val candidateKey = entry[0] as String
+            val candidate = entry[1] as TmdbMatchCandidate
+            val withAlternatives = entry[2] as TmdbMatchCandidate
+            val failure = entry[3] as IOException?
             val candidateIndex = candidates.indexOfFirst { it.item.key == candidateKey }
             if (candidateIndex < 0) continue
             failure?.let { context.lastTmdbFailure = it }
