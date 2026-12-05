@@ -46,6 +46,45 @@ class TmdbRepository(
         ).optJSONArray("results").asList().mapNotNull(::toMediaItem)
     }
 
+    internal suspend fun searchMovies(query: String, language: String = "zh-CN"): List<TmdbMatchCandidate> =
+        searchTyped(query, MediaKind.MOVIE, "/search/movie", language)
+
+    internal suspend fun searchTv(query: String, language: String = "zh-CN"): List<TmdbMatchCandidate> =
+        searchTyped(query, MediaKind.SHOW, "/search/tv", language)
+
+    internal suspend fun fetchCredits(candidate: TmdbMatchCandidate): TmdbMatchCandidate = withContext(Dispatchers.IO) {
+        val type = if (candidate.item.kind == MediaKind.MOVIE) "movie" else "tv"
+        val credits = getJson("/$type/${candidate.item.id}/credits", mapOf("language" to "en-US"))
+        candidate.copy(
+            directors = credits.optJSONArray("crew").asList()
+                .filter { it.optString("job").equals("Director", ignoreCase = true) || it.optString("job").equals("Creator", ignoreCase = true) }
+                .mapNotNull { it.optString("name").takeIf(String::isNotBlank) }.toSet(),
+            actors = credits.optJSONArray("cast").asList()
+                .take(10).mapNotNull { it.optString("name").takeIf(String::isNotBlank) }.toSet(),
+        )
+    }
+
+    internal suspend fun fetchAlternativeTitles(candidate: TmdbMatchCandidate): TmdbMatchCandidate = withContext(Dispatchers.IO) {
+        val type = if (candidate.item.kind == MediaKind.MOVIE) "movie" else "tv"
+        val alternatives = getJson("/$type/${candidate.item.id}/alternative_titles", mapOf("language" to "en-US"))
+        val aliasRows = alternatives.optJSONArray(if (type == "movie") "titles" else "results").asList()
+        candidate.copy(
+            aliases = candidate.aliases + aliasRows.mapNotNull {
+                it.optString("title").ifBlank { it.optString("name") }.takeIf(String::isNotBlank)
+            },
+        )
+    }
+
+    private suspend fun searchTyped(query: String, kind: MediaKind, path: String, language: String): List<TmdbMatchCandidate> = withContext(Dispatchers.IO) {
+        if (query.isBlank()) return@withContext emptyList()
+        getJson(path, mapOf("query" to query.trim(), "language" to language, "include_adult" to "false"))
+            .optJSONArray("results").asList().mapNotNull { raw ->
+                toMediaItem(raw, kind)?.takeIf { it.kind == kind }?.let { item ->
+                    TmdbMatchCandidate(item, listOf(item.originalTitle).filter(String::isNotBlank))
+                }
+            }
+    }
+
     suspend fun detail(item: MediaItem): MediaItem = withContext(Dispatchers.IO) {
         val path = if (item.kind == MediaKind.MOVIE) "/movie/${item.id}" else "/tv/${item.id}"
         val raw = getJson(path, mapOf("language" to "zh-CN", "append_to_response" to "external_ids"))

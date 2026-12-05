@@ -3,6 +3,7 @@ package app.zhuiju.nativeapp.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.zhuiju.nativeapp.data.DoubanRankingRepository
 import app.zhuiju.nativeapp.data.LibraryStore
 import app.zhuiju.nativeapp.data.SystemCalendarSync
 import app.zhuiju.nativeapp.data.TmdbRepository
@@ -38,6 +39,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 
+enum class DiscoverRanking(val label: String, val collectionId: String? = null, val kind: MediaKind? = null) {
+    TRENDING("正在流行"),
+    UPCOMING_MOVIES("即将上映", "movie_soon", MediaKind.MOVIE),
+    HOT_TV("近期热门剧集", "tv_hot", MediaKind.SHOW),
+    HOT_ANIMATION("近期热门动漫", "tv_animation", MediaKind.SHOW),
+}
+
 internal suspend fun <T> runCatchingCancellable(block: suspend () -> T): Result<T> = try {
     Result.success(block())
 } catch (cancellation: CancellationException) {
@@ -49,6 +57,11 @@ internal suspend fun <T> runCatchingCancellable(block: suspend () -> T): Result<
 data class ZhuijuUiState(
     val library: LibrarySnapshot = LibrarySnapshot(),
     val trending: List<MediaItem> = emptyList(),
+    val selectedRanking: DiscoverRanking = DiscoverRanking.TRENDING,
+    val rankingItems: Map<DiscoverRanking, List<MediaItem>> = emptyMap(),
+    val loadingRankings: Set<DiscoverRanking> = emptySet(),
+    val loadedRankings: Set<DiscoverRanking> = emptySet(),
+    val rankingErrors: Map<DiscoverRanking, String> = emptyMap(),
     val searchResults: List<MediaItem> = emptyList(),
     val query: String = "",
     val loadingTrending: Boolean = false,
@@ -90,6 +103,7 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
     private val calendarSyncMutex = Mutex()
     private val snapshotSaveMutex = Mutex()
     private val tmdb = TmdbRepository()
+    private val doubanRankings = DoubanRankingRepository(application.filesDir, tmdb)
     private val tvdb = TvdbScheduleRepository(tmdb = tmdb)
     private val mutableState = MutableStateFlow(ZhuijuUiState())
     val state: StateFlow<ZhuijuUiState> = mutableState.asStateFlow()
@@ -195,6 +209,40 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
                 .onSuccess { items -> mutableState.update { it.copy(searchResults = items, error = null) } }
                 .onFailure { error -> mutableState.update { it.copy(error = error.message ?: "搜索失败，请稍后重试") } }
             mutableState.update { it.copy(loadingSearch = false) }
+        }
+    }
+
+    fun selectRanking(ranking: DiscoverRanking) {
+        mutableState.update { it.copy(selectedRanking = ranking) }
+        if (ranking == DiscoverRanking.TRENDING || ranking in mutableState.value.loadedRankings ||
+            ranking in mutableState.value.loadingRankings
+        ) return
+        mutableState.update {
+            it.copy(
+                loadingRankings = it.loadingRankings + ranking,
+                rankingErrors = it.rankingErrors - ranking,
+            )
+        }
+        viewModelScope.launch {
+            val result = runCatchingCancellable {
+                doubanRankings.load(ranking.collectionId!!, ranking.kind!!)
+            }
+            result.onSuccess { items ->
+                mutableState.update {
+                    it.copy(
+                        rankingItems = it.rankingItems + (ranking to items),
+                        loadedRankings = it.loadedRankings + ranking,
+                    )
+                }
+            }.onFailure { error ->
+                mutableState.update {
+                    it.copy(
+                        loadedRankings = it.loadedRankings + ranking,
+                        rankingErrors = it.rankingErrors + (ranking to (error.message ?: "榜单暂时无法加载")),
+                    )
+                }
+            }
+            mutableState.update { it.copy(loadingRankings = it.loadingRankings - ranking) }
         }
     }
 

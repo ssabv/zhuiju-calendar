@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -164,7 +163,13 @@ fun NativeAppContent(viewModel: ZhuijuViewModel = viewModel()) {
                     ) { tab ->
                         when (tab) {
                             MainTab.HOME -> HomeScreen(state, viewModel::refresh, viewModel::openDetail)
-                            MainTab.DISCOVER -> DiscoverScreen(state, viewModel::search, viewModel::refresh, viewModel::openDetail)
+                            MainTab.DISCOVER -> DiscoverScreen(
+                                state,
+                                viewModel::search,
+                                viewModel::refresh,
+                                viewModel::openDetail,
+                                viewModel::selectRanking,
+                            )
                             MainTab.CALENDAR -> CalendarScreen(state.library, viewModel::openDetail)
                             MainTab.LIBRARY -> LibraryScreen(
                                 state.library,
@@ -295,24 +300,6 @@ private fun HomeScreen(
                     AiringCard(row.first, row.second, onClick = { onOpen(row.first) })
                 }
             }
-            item { SectionHeader("本周热播", "TMDB") }
-            item {
-                when {
-                    state.loadingTrending && state.trending.isEmpty() -> LoadingState("正在同步热播…")
-                    state.error != null && state.trending.isEmpty() -> EmptyState("暂时无法加载", state.error)
-                    !state.loadingTrending && state.trending.isEmpty() ->
-                        EmptyState("还没有热播内容", "下拉刷新以获取 TMDB 的最新剧集和电影。")
-                    else -> LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(horizontal = 2.dp),
-                    ) {
-                        items(state.trending.take(14), key = { "trending-${it.key}" }) { item ->
-                            PosterCard(item, onClick = { onOpen(item) })
-                        }
-                    }
-                }
-            }
             item {
                 Text(
                     "剧集与图片数据由 TMDB 提供。This product uses the TMDB API but is not endorsed or certified by TMDB.",
@@ -392,14 +379,21 @@ private fun DateRail(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DiscoverScreen(
+internal fun DiscoverScreen(
     state: ZhuijuUiState,
     onSearch: (String) -> Unit,
     onRefresh: () -> Unit,
     onOpen: (MediaItem) -> Unit,
+    onSelectRanking: (DiscoverRanking) -> Unit = {},
 ) {
     val searching = state.query.isNotBlank()
-    val results = if (searching) state.searchResults else state.trending
+    val selectedRanking = state.selectedRanking
+    val results = when {
+        searching -> state.searchResults
+        selectedRanking == DiscoverRanking.TRENDING -> state.trending
+        else -> state.rankingItems[selectedRanking].orEmpty()
+    }
+    val sectionTitle = if (searching) "搜索结果" else selectedRanking.label
     PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -441,18 +435,21 @@ private fun DiscoverScreen(
                     ),
                 )
             }
-            item { SectionHeader(if (searching) "搜索结果" else "正在流行", "${results.size} 条") }
-            if (state.loadingSearch) item { LoadingState("正在搜索 TMDB…") }
-            if (!state.loadingSearch && state.error != null && results.isEmpty()) {
-                item { EmptyState("搜索暂不可用", state.error) }
-            }
-            if (!state.loadingSearch && state.error == null && results.isEmpty()) {
-                item {
-                    EmptyState(
-                        if (searching) "没有找到相关内容" else "暂无推荐内容",
-                        if (searching) "试试剧名的另一种写法，或搜索英文原名。" else "下拉刷新，重新获取热门剧集。",
-                    )
-                }
+            item { RankingSwitcher(selectedRanking, onSelectRanking) }
+            item { SectionHeader(sectionTitle, "${results.size} 条") }
+            when {
+                searching && state.loadingSearch -> item { LoadingState("正在搜索 TMDB…") }
+                searching && state.error != null && results.isEmpty() -> item { EmptyState("搜索暂不可用", state.error) }
+                searching && results.isEmpty() -> item { EmptyState("没有找到相关内容", "试试剧名的另一种写法，或搜索英文原名。") }
+                !searching && selectedRanking != DiscoverRanking.TRENDING && selectedRanking in state.loadingRankings ->
+                    item { LoadingState("正在匹配 TMDB 内容…") }
+                !searching && selectedRanking != DiscoverRanking.TRENDING && state.rankingErrors[selectedRanking] != null && results.isEmpty() ->
+                    item { EmptyState("榜单暂不可用", state.rankingErrors.getValue(selectedRanking)) }
+                !searching && selectedRanking != DiscoverRanking.TRENDING && results.isEmpty() ->
+                    item { EmptyState("暂无匹配内容", "暂时没有可确认的 TMDB 结果。") }
+                !searching && state.loadingTrending && results.isEmpty() -> item { LoadingState("正在获取热门内容…") }
+                !searching && state.error != null && results.isEmpty() -> item { EmptyState("推荐暂不可用", state.error) }
+                !searching && results.isEmpty() -> item { EmptyState("暂无推荐内容", "下拉刷新，重新获取热门剧集。") }
             }
             items(results, key = { "discover-${it.key}" }) { item ->
                 MediaRow(
@@ -469,6 +466,32 @@ private fun DiscoverScreen(
                     lineHeight = 15.sp,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun RankingSwitcher(selected: DiscoverRanking, onSelect: (DiscoverRanking) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        DiscoverRanking.entries.forEach { ranking ->
+            val active = ranking == selected
+            val shape = RoundedCornerShape(999.dp)
+            Text(
+                ranking.label,
+                color = if (active) CardWhite else InkSoft,
+                fontSize = 12.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(shape)
+                    .background(if (active) Accent else CardWhite)
+                    .border(1.dp, if (active) Accent else Line, shape)
+                    .selectable(selected = active, onClick = { onSelect(ranking) }, role = Role.RadioButton)
+                    .padding(horizontal = 13.dp, vertical = 9.dp),
+            )
         }
     }
 }
