@@ -6,6 +6,9 @@ import app.zhuiju.nativeapp.domain.LibrarySnapshot
 import app.zhuiju.nativeapp.domain.MediaItem
 import app.zhuiju.nativeapp.domain.MediaKind
 import app.zhuiju.nativeapp.domain.Season
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -60,5 +63,26 @@ class TrackedShowRefreshTest {
         assertEquals("Asia/Shanghai", updated.sourceTimeZone)
         assertEquals("tvdb-estimated", updated.timeSource)
         assertEquals("CN", updated.networkCountry)
+    }
+
+    @Test
+    fun concurrentRefreshMappingIsBoundedAndPreservesInputOrder() = runBlocking {
+        val active = AtomicInteger()
+        val peak = AtomicInteger()
+
+        val result = mapWithConcurrency((0 until 15).toList(), 6) { value ->
+            val current = active.incrementAndGet()
+            peak.updateAndGet { maxOf(it, current) }
+            try {
+                delay(((15 - value) * 2).toLong())
+                value
+            } finally {
+                active.decrementAndGet()
+            }
+        }
+
+        assertEquals((0 until 15).toList(), result)
+        assertTrue(peak.get() > 1)
+        assertTrue(peak.get() <= 6)
     }
 }

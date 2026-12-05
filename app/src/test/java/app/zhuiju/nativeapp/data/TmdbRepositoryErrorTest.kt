@@ -1,6 +1,14 @@
 package app.zhuiju.nativeapp.data
 
+import java.io.ByteArrayInputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TmdbRepositoryErrorTest {
@@ -14,5 +22,68 @@ class TmdbRepositoryErrorTest {
     fun structuredAndPlainTextErrorsArePreserved() {
         assertEquals("Invalid API key", tmdbErrorMessage(401, "response", "Invalid API key"))
         assertEquals("Service Unavailable", tmdbErrorMessage(503, "  Service Unavailable  "))
+    }
+
+    @Test
+    fun v3KeyDirectFailureFallsBackOnceAndKeepsRelayAuthentication() = runBlocking {
+        val connections = mutableListOf<TestConnection>()
+        val repository = object : TmdbRepository(
+            baseUrl = "https://proxy.942695.xyz/tmdb",
+            accessToken = "relay-read-token",
+            directBaseUrl = "https://api.tmdb.org/3",
+            directApiKey = "a1b2".repeat(8),
+        ) {
+            override fun openConnection(url: URL): HttpURLConnection = TestConnection(
+                url = url,
+                status = if (url.host == "api.tmdb.org") 503 else 200,
+                body = if (url.host == "api.tmdb.org") "temporarily unavailable" else "{\"results\":[]}",
+            ).also { connections.add(it) }
+        }
+
+        repository.searchMovies("Example")
+
+        assertEquals(2, connections.size)
+        assertEquals("/3/search/movie", connections[0].url.path)
+        assertTrue(connections[0].url.query.orEmpty().split('&').any { it.startsWith("api_key=") })
+        assertNull(connections[0].getRequestProperty("Authorization"))
+        assertEquals("/tmdb/search/movie", connections[1].url.path)
+        assertFalse(connections[1].url.query.orEmpty().contains("api_key="))
+        assertEquals("Bearer relay-read-token", connections[1].getRequestProperty("Authorization"))
+    }
+
+    @Test
+    fun jwtLikeKeyUsesBearerHeaderOnDirectRequest() = runBlocking {
+        val token = "${"header".repeat(12)}.${"payload".repeat(12)}.${"signature".repeat(12)}"
+        val connections = mutableListOf<TestConnection>()
+        val repository = object : TmdbRepository(
+            baseUrl = "https://proxy.942695.xyz/tmdb",
+            directBaseUrl = "https://api.tmdb.org/3",
+            directApiKey = token,
+        ) {
+            override fun openConnection(url: URL): HttpURLConnection = TestConnection(
+                url = url,
+                status = 200,
+                body = "{\"results\":[]}",
+            ).also { connections.add(it) }
+        }
+
+        repository.searchMovies("Example")
+
+        assertEquals(1, connections.size)
+        assertFalse(connections.single().url.query.orEmpty().contains("api_key="))
+        assertEquals("Bearer $token", connections.single().getRequestProperty("Authorization"))
+    }
+
+    private class TestConnection(
+        url: URL,
+        private val status: Int,
+        private val body: String,
+    ) : HttpURLConnection(url) {
+        override fun connect() = Unit
+        override fun disconnect() = Unit
+        override fun usingProxy() = false
+        override fun getResponseCode(): Int = status
+        override fun getInputStream(): InputStream = ByteArrayInputStream(body.toByteArray())
+        override fun getErrorStream(): InputStream? = if (status !in 200..299) ByteArrayInputStream(body.toByteArray()) else null
     }
 }

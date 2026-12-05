@@ -2,13 +2,26 @@ package app.zhuiju.nativeapp.data
 
 import app.zhuiju.nativeapp.domain.MediaItem
 import app.zhuiju.nativeapp.domain.MediaKind
+import java.io.IOException
+import java.net.UnknownHostException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class DoubanRankingMatcherTest {
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
+
     @Test
     fun normalizationAppliesNfkcAndRemovesWhitespaceAndPunctuation() {
         assertEquals("abc剧集", normalizeRankingTitle("ＡＢＣ， 剧集！"))
@@ -124,6 +137,175 @@ class DoubanRankingMatcherTest {
         assertSame(first, result)
     }
 
+    @Test
+    fun rankingSearchRetriesWithExponentialBackoff() = runBlocking {
+        val tmdb = FakeTmdbRepository()
+        val delays = mutableListOf<Long>()
+        var transientFailures = 0
+        tmdb.searchHandler = { query, language, _ ->
+            if (query == "Retry" && language == "zh-CN" && transientFailures++ < 3) {
+                throw UnknownHostException("temporary DNS failure")
+            }
+            listOf(mediaCandidate(1, query))
+        }
+        val repository = DoubanRankingRepository(
+            temporaryFolder.newFolder(),
+            tmdb,
+            retryDelayMillis = { delays += it },
+        )
+
+        val result = repository.loadSubjects(
+            listOf(DoubanSubject("retry", "Retry", null)),
+            MediaKind.MOVIE,
+        ) { _, _ -> DoubanDetail() }
+
+        assertEquals(listOf(1_000L, 2_000L, 4_000L), delays)
+        assertEquals(4, tmdb.searchCalls.count { it.first == "Retry" && it.second == "zh-CN" })
+        assertEquals(1, tmdb.searchCalls.count { it.first == "Retry" && it.second == "en-US" })
+        assertEquals(listOf("tmdb:movie:1"), result.map { it.key })
+    }
+
+    @Test
+    fun failedSubjectIsSkippedAndNotCachedWhileOtherSubjectsLoad() = runBlocking {
+        val tmdb = FakeTmdbRepository()
+        var failBrokenSubject = true
+        tmdb.searchHandler = { query, _, _ ->
+            if (query == "Broken" && failBrokenSubject) throw IOException("temporary network failure")
+            listOf(mediaCandidate(if (query == "Broken") 1 else 2, query))
+        }
+        val repository = DoubanRankingRepository(
+            temporaryFolder.newFolder(),
+            tmdb,
+            retryDelayMillis = {},
+        )
+        val subjects = listOf(
+            DoubanSubject("broken", "Broken", null),
+            DoubanSubject("good", "Good", null),
+        )
+
+        val firstResult = repository.loadSubjects(subjects, MediaKind.MOVIE) { _, _ -> DoubanDetail() }
+
+        assertEquals(listOf("tmdb:movie:2"), firstResult.map { it.key })
+        assertEquals(8, tmdb.searchCalls.count { it.first == "Broken" })
+        assertEquals(2, tmdb.searchCalls.count { it.first == "Good" })
+
+        failBrokenSubject = false
+        val secondResult = repository.loadSubjects(subjects, MediaKind.MOVIE) { _, _ -> DoubanDetail() }
+
+        assertEquals(listOf("tmdb:movie:1", "tmdb:movie:2"), secondResult.map { it.key })
+        assertEquals(10, tmdb.searchCalls.count { it.first == "Broken" })
+        assertEquals(2, tmdb.searchCalls.count { it.first == "Good" })
+    }
+
+    @Test
+    fun subjectMatchingIsBoundedAndResultsKeepSourceOrder() = runBlocking {
+        val tmdb = FakeTmdbRepository().apply {
+            searchHandler = { query, _, _ ->
+                val id = query.substringAfterLast(" ").toInt() + 1
+                delay(((11 - id).coerceAtLeast(0) * 2).toLong())
+                listOf(mediaCandidate(id, query))
+            }
+        }
+        val activeDetails = AtomicInteger()
+        val peakDetails = AtomicInteger()
+        val subjects = (0 until 12).map { DoubanSubject(it.toString(), "Subject $it", null) }
+        val repository = DoubanRankingRepository(temporaryFolder.newFolder(), tmdb, retryDelayMillis = {})
+
+        val result = repository.loadSubjects(subjects, MediaKind.MOVIE) { id, _ ->
+            val active = activeDetails.incrementAndGet()
+            peakDetails.updateAndGet { maxOf(it, active) }
+            try {
+                delay(((11 - id.toInt()).coerceAtLeast(0) * 2).toLong())
+                DoubanDetail()
+            } finally {
+                activeDetails.decrementAndGet()
+            }
+        }
+
+        assertEquals((1..12).map { "tmdb:movie:$it" }, result.map { it.key })
+        assertTrue("Subjects should be processed concurrently", peakDetails.get() > 1)
+        assertTrue("Douban detail concurrency must not exceed six", peakDetails.get() <= 6)
+    }
+
+    @Test
+    fun titleLanguageSearchesRunConcurrentlyAndPreserveQueryOrder() = runBlocking {
+        val tmdb = FakeTmdbRepository()
+        val activeSearches = AtomicInteger()
+        val peakSearches = AtomicInteger()
+        val queryOrder = listOf("First", "Second", "Third", "Fourth")
+        tmdb.searchHandler = { query, language, _ ->
+            val active = activeSearches.incrementAndGet()
+            peakSearches.updateAndGet { maxOf(it, active) }
+            try {
+                delay(if (query == "First" && language == "zh-CN") 60L else 1L)
+                val id = 1 + queryOrder.indexOf(query) * 2 + if (language == "en-US") 1 else 0
+                listOf(mediaCandidate(id, "First"))
+            } finally {
+                activeSearches.decrementAndGet()
+            }
+        }
+        val repository = DoubanRankingRepository(temporaryFolder.newFolder(), tmdb, retryDelayMillis = {})
+
+        val result = repository.loadSubjects(
+            listOf(DoubanSubject("first", "First", null)),
+            MediaKind.MOVIE,
+        ) { _, _ -> DoubanDetail(title = "Second", originalTitle = "Third", aliases = listOf("Fourth")) }
+
+        assertTrue("Title/language searches should overlap", peakSearches.get() > 1)
+        assertEquals(8, tmdb.searchCalls.size)
+        assertEquals(listOf("tmdb:movie:1"), result.map { it.key })
+    }
+
+    @Test
+    fun loadThrowsWhenEverySubjectFails() {
+        val tmdb = FakeTmdbRepository().apply {
+            searchHandler = { _, _, _ -> throw IOException("network unavailable") }
+        }
+        val repository = DoubanRankingRepository(
+            temporaryFolder.newFolder(),
+            tmdb,
+            retryDelayMillis = {},
+        )
+
+        val error = assertThrows(IOException::class.java) {
+            runBlocking {
+                repository.loadSubjects(
+                    listOf(DoubanSubject("broken", "Broken", null)),
+                    MediaKind.MOVIE,
+                ) { _, _ -> DoubanDetail() }
+            }
+        }
+
+        assertTrue(error.message.orEmpty().contains("network unavailable"))
+        assertEquals(8, tmdb.searchCalls.size)
+    }
+
+    @Test
+    fun cancellationIsNotSwallowedByRankingSearch() = runBlocking {
+        val cancellation = CancellationException("cancel ranking load")
+        val tmdb = FakeTmdbRepository().apply {
+            searchHandler = { _, _, _ -> throw cancellation }
+        }
+        val repository = DoubanRankingRepository(
+            temporaryFolder.newFolder(),
+            tmdb,
+            retryDelayMillis = {},
+        )
+
+        val actual = try {
+            repository.loadSubjects(
+                listOf(DoubanSubject("cancelled", "Cancelled", null)),
+                MediaKind.MOVIE,
+            ) { _, _ -> DoubanDetail() }
+            null
+        } catch (error: CancellationException) {
+            error
+        }
+
+        assertSame(cancellation, actual)
+        assertTrue(tmdb.searchCalls.size in 1..2)
+    }
+
     private fun candidate(
         id: Int,
         title: String,
@@ -134,4 +316,28 @@ class DoubanRankingMatcherTest {
         aliases = aliases,
         actors = actors,
     )
+
+    private fun mediaCandidate(id: Int, title: String) = TmdbMatchCandidate(
+        item = MediaItem("tmdb:movie:$id", id, MediaKind.MOVIE, title),
+    )
+
+    private class FakeTmdbRepository : TmdbRepository() {
+        val searchCalls = CopyOnWriteArrayList<Triple<String, String, MediaKind>>()
+        var searchHandler: suspend (String, String, MediaKind) -> List<TmdbMatchCandidate> = { _, _, _ -> emptyList() }
+
+        override suspend fun searchMovies(query: String, language: String): List<TmdbMatchCandidate> =
+            search(query, language, MediaKind.MOVIE)
+
+        override suspend fun searchTv(query: String, language: String): List<TmdbMatchCandidate> =
+            search(query, language, MediaKind.SHOW)
+
+        override suspend fun fetchCredits(candidate: TmdbMatchCandidate): TmdbMatchCandidate = candidate
+
+        override suspend fun fetchAlternativeTitles(candidate: TmdbMatchCandidate): TmdbMatchCandidate = candidate
+
+        private suspend fun search(query: String, language: String, kind: MediaKind): List<TmdbMatchCandidate> {
+            searchCalls += Triple(query, language, kind)
+            return searchHandler(query, language, kind)
+        }
+    }
 }

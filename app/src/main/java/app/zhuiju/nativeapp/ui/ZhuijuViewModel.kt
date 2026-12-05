@@ -27,11 +27,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -97,6 +102,18 @@ internal fun MediaItem.withRefreshedSchedule(refreshed: MediaItem): MediaItem = 
     networkCountry = refreshed.networkCountry ?: networkCountry,
 )
 
+internal suspend fun <T, R> mapWithConcurrency(
+    items: List<T>,
+    concurrency: Int,
+    transform: suspend (T) -> R,
+): List<R> = coroutineScope {
+    require(concurrency > 0)
+    val semaphore = Semaphore(concurrency)
+    items.map { item ->
+        async { semaphore.withPermit { transform(item) } }
+    }.awaitAll()
+}
+
 class ZhuijuViewModel(application: Application) : AndroidViewModel(application) {
     private val store = LibraryStore(application)
     private val calendarSync = SystemCalendarSync(application)
@@ -156,13 +173,16 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
         refreshJob = viewModelScope.launch {
             try {
                 libraryReady.await()
-                val updates = mutableMapOf<String, MediaItem>()
-                var failed = false
-                for (item in trackedShows(mutableState.value.library)) {
-                    runCatchingCancellable { tvdb.enrich(tmdb.detail(item), item) }
-                        .onSuccess { refreshed -> updates[item.key] = item.withRefreshedSchedule(refreshed) }
-                        .onFailure { failed = true }
+                val refreshResults = mapWithConcurrency(
+                    trackedShows(mutableState.value.library),
+                    MAX_CONCURRENT_SCHEDULE_REFRESHES,
+                ) { item ->
+                    item to runCatchingCancellable { tvdb.enrich(tmdb.detail(item), item) }
                 }
+                val updates = refreshResults.mapNotNull { (item, result) ->
+                    result.getOrNull()?.let { refreshed -> item.key to item.withRefreshedSchedule(refreshed) }
+                }.toMap()
+                val failed = refreshResults.any { (_, result) -> result.isFailure }
 
                 val current = mutableState.value.library
                 val stillTracked = trackedShows(current).mapTo(mutableSetOf()) { it.key }
@@ -419,6 +439,7 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
 
     companion object {
         const val FREE_TRACK_LIMIT = 20
+        private const val MAX_CONCURRENT_SCHEDULE_REFRESHES = 6
         private const val CALENDAR_SYNC_DEBOUNCE_MILLIS = 250L
         private const val CALENDAR_MONTH_CHECK_INTERVAL_MILLIS = 60_000L
     }

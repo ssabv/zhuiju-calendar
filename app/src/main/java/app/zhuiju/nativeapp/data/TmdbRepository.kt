@@ -6,11 +6,17 @@ import app.zhuiju.nativeapp.domain.MediaItem
 import app.zhuiju.nativeapp.domain.MediaKind
 import app.zhuiju.nativeapp.domain.Season
 import app.zhuiju.nativeapp.domain.tmdbMediaKey
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -29,9 +35,16 @@ internal fun tmdbErrorMessage(status: Int, body: String?, apiMessage: String? = 
         ?: "TMDB 请求失败 ($status)"
 }
 
-class TmdbRepository(
+private const val TMDB_DIRECT_BASE_URL = "https://api.tmdb.org/3"
+private const val TMDB_API_KEY = "93513c7928441ee2a23b6ed943aa1023"
+private val TMDB_V3_API_KEY_PATTERN = Regex("[0-9a-fA-F]{32}")
+private val TMDB_READ_ACCESS_TOKEN_PATTERN = Regex("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
+
+open class TmdbRepository(
     private val baseUrl: String = BuildConfig.TMDB_BASE_URL,
     private val accessToken: String = BuildConfig.TMDB_ACCESS_TOKEN,
+    private val directBaseUrl: String = TMDB_DIRECT_BASE_URL,
+    private val directApiKey: String = TMDB_API_KEY,
 ) {
     suspend fun trending(): List<MediaItem> = withContext(Dispatchers.IO) {
         getJson("/trending/all/week", mapOf("language" to "zh-CN"))
@@ -46,13 +59,13 @@ class TmdbRepository(
         ).optJSONArray("results").asList().mapNotNull(::toMediaItem)
     }
 
-    internal suspend fun searchMovies(query: String, language: String = "zh-CN"): List<TmdbMatchCandidate> =
+    internal open suspend fun searchMovies(query: String, language: String = "zh-CN"): List<TmdbMatchCandidate> =
         searchTyped(query, MediaKind.MOVIE, "/search/movie", language)
 
-    internal suspend fun searchTv(query: String, language: String = "zh-CN"): List<TmdbMatchCandidate> =
+    internal open suspend fun searchTv(query: String, language: String = "zh-CN"): List<TmdbMatchCandidate> =
         searchTyped(query, MediaKind.SHOW, "/search/tv", language)
 
-    internal suspend fun fetchCredits(candidate: TmdbMatchCandidate): TmdbMatchCandidate = withContext(Dispatchers.IO) {
+    internal open suspend fun fetchCredits(candidate: TmdbMatchCandidate): TmdbMatchCandidate = withContext(Dispatchers.IO) {
         val type = if (candidate.item.kind == MediaKind.MOVIE) "movie" else "tv"
         val credits = getJson("/$type/${candidate.item.id}/credits", mapOf("language" to "en-US"))
         candidate.copy(
@@ -64,7 +77,7 @@ class TmdbRepository(
         )
     }
 
-    internal suspend fun fetchAlternativeTitles(candidate: TmdbMatchCandidate): TmdbMatchCandidate = withContext(Dispatchers.IO) {
+    internal open suspend fun fetchAlternativeTitles(candidate: TmdbMatchCandidate): TmdbMatchCandidate = withContext(Dispatchers.IO) {
         val type = if (candidate.item.kind == MediaKind.MOVIE) "movie" else "tv"
         val alternatives = getJson("/$type/${candidate.item.id}/alternative_titles", mapOf("language" to "en-US"))
         val aliasRows = alternatives.optJSONArray(if (type == "movie") "titles" else "results").asList()
@@ -91,19 +104,26 @@ class TmdbRepository(
         val detailed = toMediaItem(raw, item.kind) ?: item
         if (item.kind == MediaKind.MOVIE) return@withContext detailed
 
-        val seasons = raw.optJSONArray("seasons").asList().mapNotNull { seasonJson ->
+        val seasonDetails = raw.optJSONArray("seasons").asList().mapNotNull { seasonJson ->
             val seasonNumber = seasonJson.optInt("season_number", -1)
             if (seasonNumber <= 0) return@mapNotNull null
-            val episodes = runCatching {
-                getJson("/tv/${item.id}/season/$seasonNumber", mapOf("language" to "zh-CN"))
-                    .optJSONArray("episodes").asList().mapNotNull { it.toEpisode(seasonNumber) }
-            }.getOrDefault(emptyList())
-            Season(seasonNumber, seasonJson.optString("name", "第${seasonNumber}季"), episodes)
+            seasonNumber to seasonJson.optString("name", "第${seasonNumber}季")
+        }
+        val seasons = coroutineScope {
+            seasonDetails.map { (seasonNumber, name) ->
+                async {
+                    val episodes = runCatching {
+                        getJson("/tv/${item.id}/season/$seasonNumber", mapOf("language" to "zh-CN"))
+                            .optJSONArray("episodes").asList().mapNotNull { it.toEpisode(seasonNumber) }
+                    }.getOrDefault(emptyList())
+                    Season(seasonNumber, name, episodes)
+                }
+            }.awaitAll()
         }
         detailed.copy(seasons = seasons)
     }
 
-    internal fun loadSeasonOrder(item: MediaItem): MediaItem? {
+    internal suspend fun loadSeasonOrder(item: MediaItem): MediaItem? {
         if (item.seasons.singleOrNull()?.let { it.number == 1 && it.episodes.isNotEmpty() } != true) return null
         val knownGroup = when (item.key) {
             RE_ZERO_KEY -> "641eb9d6b234b9007ac67063"
@@ -132,17 +152,41 @@ class TmdbRepository(
         return regroupTmdbEpisodes(item, groups)
     }
 
-    private fun getJson(path: String, query: Map<String, String> = emptyMap()): JSONObject {
+    private suspend fun getJson(path: String, query: Map<String, String> = emptyMap()): JSONObject =
+        requestSemaphore.withPermit {
+            withContext(Dispatchers.IO) {
+                val directAuth = directAuthentication(directApiKey)
+                val directQuery = directAuth.apiKey?.let { query + ("api_key" to it) } ?: query
+                try {
+                    requestJson(directBaseUrl, path, directQuery, directAuth.bearerToken)
+                } catch (_: IOException) {
+                    requestJson(baseUrl, path, query, accessToken)
+                }
+            }
+        }
+
+    private fun directAuthentication(key: String): DirectAuthentication = when {
+        TMDB_V3_API_KEY_PATTERN.matches(key) -> DirectAuthentication(apiKey = key)
+        key.length >= 80 && TMDB_READ_ACCESS_TOKEN_PATTERN.matches(key) -> DirectAuthentication(bearerToken = key)
+        else -> DirectAuthentication()
+    }
+
+    private fun requestJson(
+        baseUrl: String,
+        path: String,
+        query: Map<String, String>,
+        bearerToken: String?,
+    ): JSONObject {
         val queryString = query.entries.joinToString("&") {
             "${encode(it.key)}=${encode(it.value)}"
         }
         val endpoint = baseUrl.trimEnd('/') + path + if (queryString.isEmpty()) "" else "?$queryString"
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        val connection = openConnection(URL(endpoint)).apply {
             requestMethod = "GET"
             connectTimeout = 12_000
             readTimeout = 20_000
             setRequestProperty("Accept", "application/json")
-            if (accessToken.isNotBlank()) setRequestProperty("Authorization", "Bearer $accessToken")
+            bearerToken?.takeIf(String::isNotBlank)?.let { setRequestProperty("Authorization", "Bearer $it") }
         }
         try {
             val status = connection.responseCode
@@ -150,14 +194,22 @@ class TmdbRepository(
             val text = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
             if (status !in 200..299) {
                 val apiMessage = runCatching { JSONObject(text).optString("status_message") }.getOrDefault("")
-                throw IllegalStateException(tmdbErrorMessage(status, text, apiMessage))
+                throw IOException(redactApiKey(tmdbErrorMessage(status, text, apiMessage)))
             }
-            if (text.isBlank()) throw IllegalStateException("TMDB 返回空响应")
+            if (text.isBlank()) throw IOException("TMDB 返回空响应")
             return JSONObject(text)
         } finally {
             connection.disconnect()
         }
     }
+
+    internal open fun openConnection(url: URL): HttpURLConnection = url.openConnection() as HttpURLConnection
+
+    private fun redactApiKey(message: String): String = if (directApiKey.isBlank()) message else {
+        message.replace(directApiKey, "[REDACTED]").replace(encode(directApiKey), "[REDACTED]")
+    }
+
+    private data class DirectAuthentication(val apiKey: String? = null, val bearerToken: String? = null)
 
     private fun toMediaItem(raw: JSONObject, fallbackKind: MediaKind? = null): MediaItem? {
         val id = raw.optInt("id", 0)
@@ -219,4 +271,9 @@ class TmdbRepository(
 
     private fun JSONArray?.asList(): List<JSONObject> = if (this == null) emptyList() else
         (0 until length()).mapNotNull { optJSONObject(it) }
+
+    private companion object {
+        const val MAX_CONCURRENT_REQUESTS = 6
+        val requestSemaphore = Semaphore(MAX_CONCURRENT_REQUESTS)
+    }
 }
