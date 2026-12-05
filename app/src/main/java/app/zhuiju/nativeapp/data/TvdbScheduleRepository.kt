@@ -12,6 +12,8 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -53,7 +55,7 @@ class TvdbScheduleRepository(
         applyTvdbSchedule(ordered, episodes, airTime, zone, retainCachedSchedule(ordered, previous))
     }
 
-    private fun loadEpisodes(seriesId: Int): Map<Pair<Int, Int>, Episode> {
+    private suspend fun loadEpisodes(seriesId: Int): Map<Pair<Int, Int>, Episode> {
         val episodesByKey = mutableMapOf<Pair<Int, Int>, Episode>()
         var page = 0
         while (page < 20) {
@@ -81,26 +83,33 @@ class TvdbScheduleRepository(
         return episodesByKey
     }
 
-    private fun request(path: String): JSONObject {
-        val connection = (URL(relayBase.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 12_000
-            readTimeout = 20_000
-            setRequestProperty("Accept", "application/json")
+    private suspend fun request(path: String): JSONObject = requestSemaphore.withPermit {
+        withContext(Dispatchers.IO) {
+            val connection = (URL(relayBase.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 12_000
+                readTimeout = 20_000
+                setRequestProperty("Accept", "application/json")
+            }
+            try {
+                val status = connection.responseCode
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                val text = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
+                if (status !in 200..299) throw IllegalStateException("TVDB 请求失败 ($status)")
+                JSONObject(text)
+            } finally {
+                connection.disconnect()
+            }
         }
-        try {
-            val status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val text = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (status !in 200..299) throw IllegalStateException("TVDB 请求失败 ($status)")
-            return JSONObject(text)
-        } finally {
-            connection.disconnect()
-        }
+    }
+
+    private companion object {
+        const val MAX_CONCURRENT_REQUESTS = 6
+        val requestSemaphore = Semaphore(MAX_CONCURRENT_REQUESTS)
     }
 }
 
-private inline fun <T> attempt(block: () -> T): T? = try {
+private suspend fun <T> attempt(block: suspend () -> T): T? = try {
     block()
 } catch (cancellation: CancellationException) {
     throw cancellation

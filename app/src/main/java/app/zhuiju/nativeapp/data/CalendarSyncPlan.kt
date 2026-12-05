@@ -5,6 +5,7 @@ import app.zhuiju.nativeapp.domain.LibrarySnapshot
 import app.zhuiju.nativeapp.domain.MediaKind
 import app.zhuiju.nativeapp.domain.MediaItem
 import app.zhuiju.nativeapp.domain.effectiveAirings
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
@@ -32,12 +33,14 @@ internal fun calendarSyncPlan(
     month: YearMonth,
     existingKeys: Set<String>,
     zoneId: ZoneId = ZoneId.systemDefault(),
+    today: LocalDate = LocalDate.now(zoneId),
 ): CalendarSyncPlan {
     val events = snapshot.entries.asSequence()
         .filter { (_, entry) -> entry.tracked && !entry.dropped && entry.remind }
         .mapNotNull { (key, entry) -> snapshot.items[key]?.let { it to entry } }
         .flatMap { (item, entry) ->
             effectiveAirings(item, entry).asSequence()
+                .filter { airing -> !airing.date.isBefore(today) }
                 .filter { airing -> item.kind == MediaKind.MOVIE || YearMonth.from(airing.date) == month }
                 .map { airing -> eventFor(item, airing, zoneId) }
         }

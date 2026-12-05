@@ -9,6 +9,7 @@ import app.zhuiju.nativeapp.domain.Season
 import app.zhuiju.nativeapp.domain.SubscribeResult
 import app.zhuiju.nativeapp.domain.subscribe
 import java.time.Instant
+import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
@@ -17,6 +18,35 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CalendarSyncPlanTest {
+    @Test
+    fun planExcludesPastAiringsButKeepsTodayAndFutureAirings() {
+        val zoneId = ZoneId.systemDefault()
+        val today = LocalDate.of(2026, 12, 1)
+        val yesterdayKey = "zhuiju:show:s1:e1"
+        val snapshot = snapshot(
+            item(
+                "show",
+                listOf(
+                    episode(1, today.minusDays(1).toString()),
+                    episode(2, today.toString(), "00:00"),
+                    episode(3, today.plusDays(1).toString()),
+                ),
+            ),
+            entries = mapOf("show" to Entry(tracked = true)),
+        )
+
+        val plan = calendarSyncPlan(
+            snapshot,
+            YearMonth.from(today),
+            setOf(yesterdayKey),
+            zoneId,
+            today,
+        )
+
+        assertEquals(listOf("zhuiju:show:s1:e2", "zhuiju:show:s1:e3"), plan.events.map { it.key })
+        assertEquals(setOf(yesterdayKey), plan.staleKeys)
+    }
+
     @Test
     fun planIncludesOnlyCurrentMonthAiringsWithActiveRemindersAndDeletesStaleKeys() {
         val month = YearMonth.of(2026, 12)
@@ -35,6 +65,7 @@ class CalendarSyncPlanTest {
             snapshot,
             month,
             setOf("zhuiju:active:s1:e2", "zhuiju:disabled:s1:e1", "zhuiju:dropped:s1:e1", "zhuiju:stale:s1:e1"),
+            today = LocalDate.of(2026, 12, 1),
         )
 
         assertEquals(listOf("zhuiju:active:s1:e1"), plan.events.map { it.key })
@@ -49,11 +80,11 @@ class CalendarSyncPlanTest {
         val month = YearMonth.of(2026, 12)
         val show = item("show", listOf(Episode(1, 1)))
         val subscription = subscribe(LibrarySnapshot(), show) as SubscribeResult.Added
-        assertTrue(calendarSyncPlan(subscription.snapshot, month, emptySet()).events.isEmpty())
+        assertTrue(calendarSyncPlan(subscription.snapshot, month, emptySet(), today = LocalDate.of(2026, 12, 1)).events.isEmpty())
 
         val scheduledShow = item("show", listOf(episode(1, "2026-12-12")))
         val updated = subscription.snapshot.copy(items = mapOf(show.key to scheduledShow))
-        assertEquals("zhuiju:show:s1:e1", calendarSyncPlan(updated, month, emptySet()).events.single().key)
+        assertEquals("zhuiju:show:s1:e1", calendarSyncPlan(updated, month, emptySet(), today = LocalDate.of(2026, 12, 1)).events.single().key)
     }
 
     @Test
@@ -76,6 +107,7 @@ class CalendarSyncPlanTest {
             YearMonth.of(2026, 12),
             emptySet(),
             ZoneId.of("Asia/Shanghai"),
+            LocalDate.of(2026, 12, 1),
         ).events.single()
 
         assertEquals("zhuiju:tmdb:movie:9:release", event.key)
@@ -92,11 +124,13 @@ class CalendarSyncPlanTest {
             snapshot(item("show", listOf(episode(1, "2026-12-10"))), entries = mapOf("show" to Entry(tracked = true))),
             YearMonth.of(2026, 12),
             emptySet(),
+            today = LocalDate.of(2026, 12, 1),
         )
         val updatedPlan = calendarSyncPlan(
             snapshot(item("show", listOf(episode(1, "2026-12-14"))), entries = mapOf("show" to Entry(tracked = true))),
             YearMonth.of(2026, 12),
             setOf(oldPlan.events.single().key),
+            today = LocalDate.of(2026, 12, 1),
         )
 
         assertEquals(oldPlan.events.single().key, updatedPlan.events.single().key)
@@ -111,7 +145,12 @@ class CalendarSyncPlanTest {
             entries = mapOf("show" to Entry(tracked = true)),
         )
 
-        val plan = calendarSyncPlan(snapshot, YearMonth.of(2026, 12), setOf("zhuiju:show:s1:e1"))
+        val plan = calendarSyncPlan(
+            snapshot,
+            YearMonth.of(2026, 12),
+            setOf("zhuiju:show:s1:e1"),
+            today = LocalDate.of(2026, 12, 1),
+        )
 
         assertEquals(1, plan.events.size)
         assertEquals("zhuiju:show:s1:e1", plan.events.single().key)
@@ -124,7 +163,13 @@ class CalendarSyncPlanTest {
         val conflict = item("conflict", listOf(Episode(1, 1, airDate = "2026-12-03", dateConflict = true)))
         val library = snapshot(legacy, conflict, entries = mapOf("legacy" to Entry(tracked = true), "conflict" to Entry(tracked = true)))
 
-        val events = calendarSyncPlan(library, YearMonth.of(2026, 12), emptySet(), ZoneId.of("Asia/Shanghai")).events
+        val events = calendarSyncPlan(
+            library,
+            YearMonth.of(2026, 12),
+            emptySet(),
+            ZoneId.of("Asia/Shanghai"),
+            LocalDate.of(2026, 12, 1),
+        ).events
 
         assertEquals(2, events.size)
         for (event in events) {
@@ -141,7 +186,13 @@ class CalendarSyncPlanTest {
         val show = item("show", listOf(episode(1, "2026-12-03"))).copy(timeSource = "tvdb-estimated")
         val library = snapshot(show, entries = mapOf("show" to Entry(tracked = true)))
 
-        val event = calendarSyncPlan(library, YearMonth.of(2026, 12), emptySet(), ZoneId.of("Asia/Shanghai")).events.single()
+        val event = calendarSyncPlan(
+            library,
+            YearMonth.of(2026, 12),
+            emptySet(),
+            ZoneId.of("Asia/Shanghai"),
+            LocalDate.of(2026, 12, 1),
+        ).events.single()
 
         assertFalse(event.allDay)
         assertEquals(Instant.parse("2026-12-03T12:30:00Z").toEpochMilli(), event.startMillis)
@@ -159,5 +210,5 @@ class CalendarSyncPlanTest {
         seasons = listOf(Season(1, "第一季", episodes)),
     )
 
-    private fun episode(number: Int, date: String) = Episode(1, number, name = "Episode $number", airDate = date, airTime = "20:30")
+    private fun episode(number: Int, date: String, time: String = "20:30") = Episode(1, number, name = "Episode $number", airDate = date, airTime = time)
 }

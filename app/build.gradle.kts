@@ -23,16 +23,19 @@ android {
         applicationId = "app.zhuiju.nativeapp"
         minSdk = 26
         targetSdk = 35
-        versionCode = providers.gradleProperty("versionCode").orElse("34").get().toInt()
-        versionName = providers.gradleProperty("versionName").orElse("0.1.34").get()
+        versionCode = providers.gradleProperty("versionCode").orElse("39").get().toInt()
+        versionName = providers.gradleProperty("versionName").orElse("0.1.39").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val tmdbBaseUrl = providers.gradleProperty("tmdbBaseUrl")
             .orElse(providers.environmentVariable("TMDB_BASE_URL"))
             .orElse("https://proxy.942695.xyz/tmdb").get()
         val tmdbToken = providers.gradleProperty("tmdbAccessToken")
             .orElse(providers.environmentVariable("TMDB_ACCESS_TOKEN")).orElse("").get()
+        val tmdbDirectApiKey = providers.gradleProperty("tmdbDirectApiKey")
+            .orElse(providers.environmentVariable("TMDB_DIRECT_API_KEY")).orElse("").get()
         buildConfigField("String", "TMDB_BASE_URL", "\"${tmdbBaseUrl.quoteBuildConfig()}\"")
         buildConfigField("String", "TMDB_ACCESS_TOKEN", "\"${tmdbToken.quoteBuildConfig()}\"")
+        buildConfigField("String", "TMDB_DIRECT_API_KEY", "\"${tmdbDirectApiKey.quoteBuildConfig()}\"")
     }
 
     signingConfigs {
