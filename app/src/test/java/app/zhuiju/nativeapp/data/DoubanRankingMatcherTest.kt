@@ -281,7 +281,7 @@ class DoubanRankingMatcherTest {
     }
 
     @Test
-    fun cancellationIsNotSwallowedByRankingSearch() = runBlocking {
+    fun cancellationIsNotSwallowedByRankingSearch() {
         val cancellation = CancellationException("cancel ranking load")
         val tmdb = FakeTmdbRepository().apply {
             searchHandler = { _, _, _ -> throw cancellation }
@@ -292,17 +292,14 @@ class DoubanRankingMatcherTest {
             retryDelayMillis = {},
         )
 
-        val actual = try {
-            repository.loadSubjects(
-                listOf(DoubanSubject("cancelled", "Cancelled", null)),
-                MediaKind.MOVIE,
-            ) { _, _ -> DoubanDetail() }
-            null
-        } catch (error: CancellationException) {
-            error
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                repository.loadSubjects(
+                    listOf(DoubanSubject("cancelled", "Cancelled", null)),
+                    MediaKind.MOVIE,
+                ) { _, _ -> DoubanDetail() }
+            }
         }
-
-        assertSame(cancellation, actual)
         assertTrue(tmdb.searchCalls.size in 1..2)
     }
 
