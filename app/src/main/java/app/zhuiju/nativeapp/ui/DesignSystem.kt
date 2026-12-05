@@ -9,6 +9,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
@@ -83,20 +85,22 @@ import java.util.Locale
 // Palette · warm paper, ink, persimmon accent
 // ---------------------------------------------------------------------------
 
-internal val Paper = Color(0xFFF6F4EE)
-internal val PaperDeep = Color(0xFFECE8DF)
+internal val Paper = Color(0xFFF5F3EE)
+internal val PaperDeep = Color(0xFFEAE6DD)
 internal val CardWhite = Color(0xFFFFFFFF)
-internal val Ink = Color(0xFF18191D)
-internal val InkSoft = Color(0xFF3C3E46)
-internal val Muted = Color(0xFF6F727B)
-internal val Faint = Color(0xFFA2A5AD)
+internal val Ink = Color(0xFF16171B)
+internal val InkSoft = Color(0xFF3A3C44)
+internal val Muted = Color(0xFF6E7179)
+internal val Faint = Color(0xFFA3A6AE)
 internal val Accent = Color(0xFFE4552D)
 internal val AccentDeep = Color(0xFFB93A18)
 internal val AccentSoft = Color(0xFFFBEAE3)
 internal val Confirm = Color(0xFF177E6B)
 internal val ConfirmSoft = Color(0xFFE2F1EC)
 internal val Estimate = Color(0xFFA16207)
-internal val Line = Color(0x14181A1D)
+internal val Line = Color(0x0F181A1D)
+internal val Hairline = Color(0x12181A1D)
+internal val ShadowTint = Color(0x1A14161D)
 
 // ---------------------------------------------------------------------------
 // Line icons (24dp viewport, 1.9dp stroke, rounded caps)
@@ -303,18 +307,52 @@ internal fun AppBackground(modifier: Modifier = Modifier) {
 // Primitives
 // ---------------------------------------------------------------------------
 
+/**
+ * Apple-style press feedback: the surface responds on pointer-down with a
+ * critically damped scale, then settles back on release. No fixed-duration
+ * overshoot on static targets.
+ */
+@Composable
+internal fun Modifier.rememberPressScale(
+    interactionSource: MutableInteractionSource,
+    pressedScale: Float = 0.97f,
+): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+        label = "press-scale",
+    )
+    return this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
 @Composable
 internal fun AppCard(
     modifier: Modifier = Modifier,
-    corner: Dp = 22.dp,
+    corner: Dp = 24.dp,
     container: Color = CardWhite,
-    borderColor: Color = Line,
+    borderColor: Color = Hairline,
     contentPadding: Dp = 16.dp,
+    elevation: Dp = 10.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(corner)
     Column(
-        modifier.clip(shape).background(container).border(1.dp, borderColor, shape).padding(contentPadding),
+        modifier
+            .shadow(
+                elevation,
+                shape,
+                clip = false,
+                ambientColor = ShadowTint,
+                spotColor = Ink.copy(alpha = .10f),
+            )
+            .clip(shape)
+            .background(container)
+            .border(1.dp, borderColor, shape)
+            .padding(contentPadding),
         content = content,
     )
 }
@@ -325,20 +363,26 @@ internal fun ScreenHeader(eyebrow: String, title: String, subtitle: String? = nu
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(6.dp).clip(CircleShape).background(Accent))
             Spacer(Modifier.width(7.dp))
-            Text(eyebrow, color = AccentDeep, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                eyebrow,
+                color = AccentDeep,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = .14.sp,
+            )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         Text(
             title,
             color = Ink,
-            fontSize = 32.sp,
-            lineHeight = 38.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.5).sp,
+            fontSize = 34.sp,
+            lineHeight = 37.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-1.0).sp,
         )
         if (subtitle != null) {
-            Spacer(Modifier.height(6.dp))
-            Text(subtitle, color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+            Spacer(Modifier.height(8.dp))
+            Text(subtitle, color = Muted, fontSize = 13.sp, lineHeight = 20.sp, letterSpacing = .01.sp)
         }
     }
 }
@@ -346,13 +390,20 @@ internal fun ScreenHeader(eyebrow: String, title: String, subtitle: String? = nu
 @Composable
 internal fun SectionHeader(title: String, meta: String? = null, modifier: Modifier = Modifier) {
     Row(
-        modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp),
+        modifier.fillMaxWidth().padding(top = 4.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(4.dp).height(15.dp).clip(RoundedCornerShape(2.dp)).background(Accent))
-        Spacer(Modifier.width(8.dp))
-        Text(title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-        meta?.let { Text(it, color = Muted, fontSize = 11.sp) }
+        Box(Modifier.width(4.dp).height(16.dp).clip(RoundedCornerShape(3.dp)).background(Accent))
+        Spacer(Modifier.width(9.dp))
+        Text(
+            title,
+            color = Ink,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.2).sp,
+            modifier = Modifier.weight(1f),
+        )
+        meta?.let { Text(it, color = Muted, fontSize = 11.5.sp, letterSpacing = .01.sp) }
     }
 }
 
@@ -388,7 +439,14 @@ internal fun Poster(
 
 @Composable
 internal fun PosterCard(item: MediaItem, onClick: () -> Unit) {
-    Column(Modifier.width(116.dp).clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick)) {
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        Modifier
+            .width(116.dp)
+            .rememberPressScale(interaction, pressedScale = 0.96f)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+    ) {
         Poster(item.posterUrl, item.title, Modifier.fillMaxWidth().height(174.dp), corner = 14.dp)
         Spacer(Modifier.height(8.dp))
         Text(
@@ -396,6 +454,7 @@ internal fun PosterCard(item: MediaItem, onClick: () -> Unit) {
             color = Ink,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.1).sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 2.dp),
@@ -418,12 +477,27 @@ internal fun MediaRow(
     subscribed: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    AppCard(Modifier.fillMaxWidth().clickable(onClick = onClick), contentPadding = 11.dp) {
+    val interaction = remember { MutableInteractionSource() }
+    AppCard(
+        Modifier
+            .fillMaxWidth()
+            .rememberPressScale(interaction)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        contentPadding = 13.dp,
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Poster(item.posterUrl, item.title, Modifier.width(58.dp).height(87.dp), corner = 10.dp)
-            Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp), verticalArrangement = Arrangement.Center) {
-                Text(item.title, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(4.dp))
+            Poster(item.posterUrl, item.title, Modifier.width(58.dp).height(87.dp), corner = 11.dp)
+            Column(Modifier.weight(1f).padding(start = 13.dp, end = 8.dp), verticalArrangement = Arrangement.Center) {
+                Text(
+                    item.title,
+                    color = Ink,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.15).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(5.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         listOfNotNull(
@@ -432,7 +506,7 @@ internal fun MediaRow(
                             statusLabel(item.status),
                         ).joinToString(" · "),
                         color = Muted,
-                        fontSize = 11.sp,
+                        fontSize = 11.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -447,12 +521,12 @@ internal fun MediaRow(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(ConfirmSoft)
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
                         )
                     }
                 }
                 if (progress != null) {
-                    Spacer(Modifier.height(7.dp))
+                    Spacer(Modifier.height(9.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(PaperDeep)) {
                             Box(
@@ -467,8 +541,8 @@ internal fun MediaRow(
                     }
                 }
                 item.rating?.takeIf { it > 0 }?.let { rating ->
-                    Spacer(Modifier.height(5.dp))
-                    Text("★ ${"%.1f".format(Locale.ROOT, rating)}", color = Estimate, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(6.dp))
+                    Text("★ ${"%.1f".format(Locale.ROOT, rating)}", color = Estimate, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
                 }
             }
             trailing?.invoke()
@@ -490,12 +564,27 @@ internal fun AiringCard(item: MediaItem, airing: Airing, onClick: () -> Unit) {
         airing.dateConflict -> "待核对"
         else -> "确认"
     }
-    AppCard(Modifier.fillMaxWidth().clickable(onClick = onClick), contentPadding = 12.dp) {
+    val interaction = remember { MutableInteractionSource() }
+    AppCard(
+        Modifier
+            .fillMaxWidth()
+            .rememberPressScale(interaction)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        contentPadding = 13.dp,
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Poster(item.posterUrl, item.title, Modifier.width(44.dp).height(66.dp), corner = 10.dp)
-            Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
-                Text(item.title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(3.dp))
+            Poster(item.posterUrl, item.title, Modifier.width(46.dp).height(68.dp), corner = 11.dp)
+            Column(Modifier.weight(1f).padding(start = 13.dp, end = 8.dp)) {
+                Text(
+                    item.title,
+                    color = Ink,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.15).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(4.dp))
                 Text(
                     if (item.kind == MediaKind.MOVIE) {
                         "电影 · 上映"
@@ -507,7 +596,7 @@ internal fun AiringCard(item: MediaItem, airing: Airing, onClick: () -> Unit) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(5.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
                     airing.date.format(DateTimeFormatter.ofPattern("M月d日 EEE", Locale.CHINA)),
                     color = Faint,
@@ -519,10 +608,10 @@ internal fun AiringCard(item: MediaItem, airing: Airing, onClick: () -> Unit) {
                     airing.time ?: "待定",
                     color = timeColor,
                     fontSize = if (airing.time == null) 13.sp else 18.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     letterSpacing = (-0.3).sp,
                 )
-                Text(timeLabel, color = Faint, fontSize = 10.sp, modifier = Modifier.padding(top = 2.dp))
+                Text(timeLabel, color = Faint, fontSize = 10.sp, modifier = Modifier.padding(top = 3.dp))
             }
         }
     }

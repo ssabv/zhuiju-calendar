@@ -65,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -327,38 +328,43 @@ private fun DateRail(
     selected: LocalDate,
     onSelect: (LocalDate) -> Unit,
 ) {
-    AppCard(Modifier.fillMaxWidth(), corner = 22.dp, contentPadding = 8.dp) {
+    AppCard(Modifier.fillMaxWidth(), corner = 24.dp, contentPadding = 8.dp) {
         Row(Modifier.fillMaxWidth()) {
             days.forEach { day ->
                 val active = day == selected
                 val hasAirings = (counts[day] ?: 0) > 0
                 val weekday = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")[day.dayOfWeek.value - 1]
+                val interaction = remember { MutableInteractionSource() }
                 Column(
                     Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
+                        .rememberPressScale(interaction, pressedScale = 0.95f)
+                        .clip(RoundedCornerShape(18.dp))
                         .background(if (active) Ink else Color.Transparent)
                         .selectable(
                             selected = active,
+                            interactionSource = interaction,
+                            indication = null,
                             role = Role.Tab,
                             onClick = { onSelect(day) },
                         )
-                        .padding(vertical = 9.dp),
+                        .padding(vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
                         weekday,
                         color = if (active) Paper.copy(alpha = .72f) else Faint,
-                        fontSize = 10.sp,
+                        fontSize = 10.5.sp,
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(5.dp))
                     Text(
                         "${day.dayOfMonth}",
                         color = if (active) Paper else Ink,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.2).sp,
                     )
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(4.dp))
                     Box(
                         Modifier
                             .size(5.dp)
@@ -423,14 +429,14 @@ internal fun DiscoverScreen(
                         }
                     },
                     placeholder = { Text("搜索剧名、电影名或英文原名", color = Faint, fontSize = 13.sp) },
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(20.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = Ink,
                         unfocusedTextColor = Ink,
                         focusedContainerColor = CardWhite,
                         unfocusedContainerColor = CardWhite,
                         focusedBorderColor = Accent,
-                        unfocusedBorderColor = Line,
+                        unfocusedBorderColor = Hairline,
                         cursorColor = Accent,
                     ),
                 )
@@ -479,6 +485,7 @@ private fun RankingSwitcher(selected: DiscoverRanking, onSelect: (DiscoverRankin
         DiscoverRanking.entries.forEach { ranking ->
             val active = ranking == selected
             val shape = RoundedCornerShape(999.dp)
+            val interaction = remember { MutableInteractionSource() }
             Text(
                 ranking.label,
                 color = if (active) CardWhite else InkSoft,
@@ -486,10 +493,17 @@ private fun RankingSwitcher(selected: DiscoverRanking, onSelect: (DiscoverRankin
                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 modifier = Modifier
+                    .rememberPressScale(interaction, pressedScale = 0.95f)
                     .clip(shape)
                     .background(if (active) Accent else CardWhite)
-                    .border(1.dp, if (active) Accent else Line, shape)
-                    .selectable(selected = active, onClick = { onSelect(ranking) }, role = Role.RadioButton)
+                    .border(1.dp, if (active) Accent else Hairline, shape)
+                    .selectable(
+                        selected = active,
+                        interactionSource = interaction,
+                        indication = null,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(ranking) },
+                    )
                     .padding(horizontal = 13.dp, vertical = 9.dp),
             )
         }
@@ -592,13 +606,16 @@ private fun CalendarScreen(
 
 @Composable
 private fun CircleArrow(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier
             .size(40.dp)
+            .rememberPressScale(interaction, pressedScale = 0.92f)
+            .shadow(2.dp, CircleShape, clip = false, ambientColor = ShadowTint, spotColor = Ink.copy(alpha = .08f))
             .clip(CircleShape)
             .background(CardWhite)
-            .border(1.dp, Line, CircleShape)
-            .clickable(onClickLabel = label, role = Role.Button, onClick = onClick),
+            .border(1.dp, Hairline, CircleShape)
+            .clickable(interactionSource = interaction, indication = null, onClickLabel = label, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = null, tint = Ink, modifier = Modifier.size(18.dp))
@@ -614,12 +631,16 @@ private fun DayCell(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier
             .height(44.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .rememberPressScale(interaction, pressedScale = 0.94f)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(
                 enabled = date != null,
+                interactionSource = interaction,
+                indication = null,
                 onClickLabel = date?.let { "${it.monthValue}月${it.dayOfMonth}日" },
                 role = Role.Button,
                 onClick = onClick,
@@ -630,33 +651,46 @@ private fun DayCell(
             val active = date == selected
             val isToday = date == today
             val hasEvents = (eventDays[date] ?: 0) > 0
-            Box(
-                Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(if (active) Ink else Color.Transparent)
-                    .then(if (isToday && !active) Modifier.border(1.5.dp, Accent, CircleShape) else Modifier),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    "${date.dayOfMonth}",
-                    color = when {
-                        active -> Paper
-                        isToday -> AccentDeep
-                        else -> InkSoft
-                    },
-                    fontSize = 13.sp,
-                    fontWeight = if (active || isToday) FontWeight.SemiBold else FontWeight.Normal,
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier
+                        .size(30.dp)
+                        .then(
+                            if (active)
+                                Modifier.shadow(
+                                    3.dp,
+                                    CircleShape,
+                                    clip = false,
+                                    ambientColor = ShadowTint,
+                                    spotColor = Accent.copy(alpha = .35f),
+                                )
+                            else Modifier
+                        )
+                        .clip(CircleShape)
+                        .background(if (active) Accent else Color.Transparent)
+                        .then(if (isToday && !active) Modifier.border(1.5.dp, Accent, CircleShape) else Modifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "${date.dayOfMonth}",
+                        color = when {
+                            active -> Paper
+                            isToday -> AccentDeep
+                            else -> InkSoft
+                        },
+                        fontSize = 13.sp,
+                        fontWeight = if (active || isToday) FontWeight.SemiBold else FontWeight.Normal,
+                        letterSpacing = (-0.1).sp,
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                Box(
+                    Modifier
+                        .size(4.dp)
+                        .clip(CircleShape)
+                        .background(if (hasEvents) if (active) Paper else Accent else Color.Transparent),
                 )
             }
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 1.dp)
-                    .size(4.dp)
-                    .clip(CircleShape)
-                    .background(if (hasEvents) Accent else Color.Transparent),
-            )
         }
     }
 }
@@ -765,14 +799,22 @@ private fun FilterBar(selected: LibraryFilter, onSelect: (LibraryFilter) -> Unit
     ) {
         LibraryFilter.entries.forEach { option ->
             val active = option == selected
+            val interaction = remember { MutableInteractionSource() }
             Box(
                 Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .height(38.dp)
+                    .rememberPressScale(interaction, pressedScale = 0.96f)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(if (active) Ink else Color.Transparent)
+                    .background(if (active) CardWhite else Color.Transparent)
+                    .then(
+                        if (active) Modifier.shadow(2.dp, RoundedCornerShape(999.dp), clip = false, spotColor = Ink.copy(alpha = .10f))
+                        else Modifier
+                    )
                     .selectable(
                         selected = active,
+                        interactionSource = interaction,
+                        indication = null,
                         role = Role.Tab,
                         onClick = { onSelect(option) },
                     ),
@@ -780,8 +822,8 @@ private fun FilterBar(selected: LibraryFilter, onSelect: (LibraryFilter) -> Unit
             ) {
                 Text(
                     option.label,
-                    color = if (active) Paper else Muted,
-                    fontSize = 12.sp,
+                    color = if (active) Ink else Muted,
+                    fontSize = 12.5.sp,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                 )
             }
@@ -808,19 +850,9 @@ private fun DetailScreen(
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(CardWhite)
-                        .border(1.dp, Line, CircleShape)
-                        .clickable(onClickLabel = "返回", role = Role.Button, onClick = onBack),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(ChevronLeftIcon, contentDescription = null, tint = Ink, modifier = Modifier.size(18.dp))
-                }
+                CircleArrow(ChevronLeftIcon, "返回", onBack)
                 Spacer(Modifier.width(10.dp))
-                Text("作品详情", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("作品详情", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp)
             }
         }
         item {
@@ -968,7 +1000,7 @@ private fun DetailScreen(
                     }
                     season.episodes.forEachIndexed { index, episode ->
                         if (index > 0) {
-                            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = Line, thickness = 1.dp)
+                            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = Hairline, thickness = 1.dp)
                         }
                         val watched = episode.number in progress.watchedBySeason[season.number].orEmpty()
                         EpisodeProgressRow(episode, watched) {
@@ -1002,7 +1034,7 @@ private fun MetaPill(text: String, emphasized: Boolean = false) {
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .background(if (emphasized) AccentSoft else PaperDeep)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .padding(horizontal = 9.dp, vertical = 3.5.dp),
     )
 }
 
@@ -1128,7 +1160,7 @@ private fun PillButton(
 @Composable
 private fun PreferenceSwitch(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     Column {
-        HorizontalDivider(color = Line, thickness = 1.dp)
+        HorizontalDivider(color = Hairline, thickness = 1.dp)
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.weight(1f), color = InkSoft, fontSize = 13.sp)
             Switch(checked = checked, onCheckedChange = onCheckedChange)
@@ -1142,8 +1174,13 @@ private fun EpisodeProgressRow(
     watched: Boolean,
     onToggle: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier
+            .fillMaxWidth()
+            .rememberPressScale(interaction, pressedScale = 0.98f)
+            .clickable(interactionSource = interaction, indication = null, onClick = onToggle)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(checked = watched, onCheckedChange = { onToggle() })
