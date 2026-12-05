@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TrackedShowRefreshTest {
@@ -72,7 +73,7 @@ class TrackedShowRefreshTest {
 
         val result = mapWithConcurrency((0 until 15).toList(), 6) { value ->
             val current = active.incrementAndGet()
-            peak.updateAndGet { maxOf(it, current) }
+            peak.updateAndGet { previous: Int -> maxOf(previous, current) }
             try {
                 delay(((15 - value) * 2).toLong())
                 value
