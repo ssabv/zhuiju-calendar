@@ -57,7 +57,13 @@ class EpisodeNumberingTest {
         assertFalse(finale.dateConflict)
 
         val oldKey = calendarEventKey(old.key, 2, 6)
-        val plan = calendarSyncPlan(migrated.withRefreshedItem(merged), YearMonth.of(2026, 12), setOf(oldKey), shanghai)
+        val plan = calendarSyncPlan(
+            migrated.withRefreshedItem(merged),
+            YearMonth.of(2026, 12),
+            setOf(oldKey),
+            shanghai,
+            LocalDate.of(2026, 12, 1),
+        )
         assertEquals(setOf(oldKey), plan.staleKeys)
         assertEquals(calendarEventKey(old.key, 1, 46), plan.events.single().key)
     }
