@@ -239,7 +239,9 @@ class DoubanRankingRepository(
     private val rankingListCache = readRankingListCache()
 
     internal suspend fun load(collectionId: String, kind: MediaKind, forceRefresh: Boolean): DoubanRankingResult =
-        load(collectionId, kind, ::fetchSubjects, forceRefresh, ::fetchDetail)
+        withContext(Dispatchers.Default) {
+            load(collectionId, kind, ::fetchSubjects, forceRefresh, ::fetchDetail)
+        }
 
     internal suspend fun load(
         collectionId: String,

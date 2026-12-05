@@ -36,7 +36,8 @@ internal fun tmdbErrorMessage(status: Int, body: String?, apiMessage: String? = 
         ?: "TMDB 请求失败 ($status)"
 }
 
-private const val TMDB_DIRECT_BASE_URL = "https://api.themoviedb.org/3"
+private const val TMDB_DIRECT_BASE_URL = "https://api.tmdb.org/3"
+private const val TMDB_API_KEY = "93513c7928441ee2a23b6ed943aa1023"
 private val TMDB_V3_API_KEY_PATTERN = Regex("[0-9a-fA-F]{32}")
 private val TMDB_READ_ACCESS_TOKEN_PATTERN = Regex("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
 
@@ -46,7 +47,7 @@ open class TmdbRepository(
     private val baseUrl: String = BuildConfig.TMDB_BASE_URL,
     private val accessToken: String = BuildConfig.TMDB_ACCESS_TOKEN,
     private val directBaseUrl: String = TMDB_DIRECT_BASE_URL,
-    private val directApiKey: String = BuildConfig.TMDB_DIRECT_API_KEY,
+    private val directApiKey: String = BuildConfig.TMDB_DIRECT_API_KEY.ifBlank { TMDB_API_KEY },
 ) {
     suspend fun trending(): List<MediaItem> = withContext(Dispatchers.IO) {
         getJson("/trending/all/week", mapOf("language" to "zh-CN"))

@@ -25,6 +25,45 @@ class TmdbRepositoryErrorTest {
     }
 
     @Test
+    fun defaultConfigurationTriesTmdbDirectly() = runBlocking {
+        val connections = mutableListOf<TestConnection>()
+        val repository = object : TmdbRepository(baseUrl = "https://relay.test/tmdb", accessToken = "") {
+            override fun openConnection(url: URL): HttpURLConnection =
+                TestConnection(url, 200, "{\"results\":[]}").also { connections.add(it) }
+        }
+
+        repository.searchMovies("Example")
+
+        val direct = connections.single()
+        assertEquals("api.tmdb.org", direct.url.host)
+        assertTrue(
+            direct.url.query.orEmpty().split('&').any { it.startsWith("api_key=") } ||
+                direct.getRequestProperty("Authorization")?.startsWith("Bearer ") == true,
+        )
+    }
+
+    @Test
+    fun malformedDirectJsonFallsBackToTheRelay() = runBlocking {
+        val hosts = mutableListOf<String>()
+        val repository = object : TmdbRepository(
+            baseUrl = "https://relay.test/tmdb",
+            accessToken = "",
+            directBaseUrl = "https://direct.test/3",
+            directApiKey = "a1b2".repeat(8),
+        ) {
+            override fun openConnection(url: URL): HttpURLConnection {
+                hosts.add(url.host)
+                val body = if (url.host == "direct.test") "<html>temporary error</html>" else "{\"results\":[]}"
+                return TestConnection(url, 200, body)
+            }
+        }
+
+        repository.searchMovies("Example")
+
+        assertEquals(listOf("direct.test", "relay.test"), hosts)
+    }
+
+    @Test
     fun withoutDirectCredentialsOnlyTheRelayIsCalled() = runBlocking {
         val connections = mutableListOf<TestConnection>()
         val repository = object : TmdbRepository(

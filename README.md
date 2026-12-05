@@ -30,7 +30,7 @@ APK 输出位置：`app/build/outputs/apk/release/app-release.apk`。
 
 Release 构建需要固定的签名 keystore。GitHub Actions 使用仓库 Secrets `RELEASE_KEYSTORE_BASE64`（keystore 文件的 Base64 内容）、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS` 和 `RELEASE_KEY_PASSWORD`，并仅在 runner 临时目录中还原 keystore。缺少任一项时 release 构建会明确失败；debug 构建无需这些 Secrets。不要将 keystore 提交到仓库。
 
-应用默认通过内置 relay 获取 TMDB 资料和 TVDB 播出日程，用户构建或使用应用都不需要自备 API key。TVDB 登录和真实凭据仅由 relay Worker 在服务端处理；为兼容旧版客户端，`/tvdb/login` 仅返回占位 token。Worker Secrets 名称为 `TVDB_API_KEY` 和 `TMDB_API_READ_ACCESS_TOKEN`。开发者可在本地构建时配置 `TMDB_DIRECT_API_KEY` 来优先直连 TMDB，或用 `TMDB_BASE_URL` 和 `TMDB_ACCESS_TOKEN` 指定自定义端点。注入构建的 TMDB 凭据会进入 APK，不要分发含有个人凭据的构建产物。
+应用使用内置 TMDB API key 优先直连，直连失败时回退到 relay。TVDB 播出日程由 relay 获取，TVDB 登录和凭据由 relay Worker 处理。为兼容旧版客户端，`/tvdb/login` 返回占位 token。Worker Secrets 名称为 `TVDB_API_KEY` 和 `TMDB_API_READ_ACCESS_TOKEN`。开发者可用 `TMDB_DIRECT_API_KEY` 覆盖直连 key，或用 `TMDB_BASE_URL` 和 `TMDB_ACCESS_TOKEN` 配置后备端点。客户端使用的 TMDB key 会随 APK 分发。
 
 `worker/proxy.js` 是 relay Worker 源码，本次修改不会部署它或更改现有 Cloudflare Pages 工作流。发布不再携带客户端 TVDB token 的新 APK 前，必须先或同时将此 Worker 部署到现有 relay 域名并配置路由和 Secrets；否则 TVDB 日程增强会失败。
 
