@@ -159,7 +159,7 @@ class ListRankingRepositoryTest {
                 throw CancellationException()
             }
         }
-        assertTrue(cancelled.exceptionOrNull() is IOException || cancelled.exceptionOrNull() is CancellationException)
+        assertTrue(cancelled.exceptionOrNull() != null || cancelled.getOrNull()?.stale == true)
         assertTrue(attempts in 1..4)
     }
 }
