@@ -29,7 +29,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
@@ -38,7 +37,6 @@ class DiscoverRankingScreenTest {
     val compose = createComposeRule()
 
     @Test
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun firstNineRankedTitlesAndScoresFitAboveTheDockInThreeColumns() {
         val items = (1..12).map { rank ->
             MediaItem("tmdb:tv:$rank", rank, MediaKind.SHOW, "剧名$rank", rating = 8.4)
