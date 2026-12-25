@@ -3,9 +3,10 @@ package app.zhuiju.nativeapp.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import app.zhuiju.nativeapp.data.DoubanRankingRepository
 import app.zhuiju.nativeapp.data.DoubanRankingResult
 import app.zhuiju.nativeapp.data.LibraryStore
+import app.zhuiju.nativeapp.data.ListRankingRepository
+import app.zhuiju.nativeapp.data.ListRankingSource
 import app.zhuiju.nativeapp.data.SystemCalendarSync
 import app.zhuiju.nativeapp.data.TmdbRepository
 import app.zhuiju.nativeapp.data.TvdbScheduleRepository
@@ -45,11 +46,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 
-enum class DiscoverRanking(val label: String, val collectionId: String? = null, val kind: MediaKind? = null) {
-    TRENDING("正在流行"),
-    UPCOMING_MOVIES("即将上映", "movie_soon", MediaKind.MOVIE),
-    HOT_TV("近期热门剧集", "tv_hot", MediaKind.SHOW),
-    HOT_ANIMATION("近期热门动漫", "tv_animation", MediaKind.SHOW),
+enum class DiscoverRanking(
+    val label: String,
+    val sourceNote: String,
+    val listSource: ListRankingSource? = null,
+) {
+    TRENDING("正在流行", "TMDB 实时推荐"),
+    UPCOMING_MOVIES("即将上映", "List · 豆瓣即将", ListRankingSource.UPCOMING),
+    HOT_TV("全站热榜", "List · 骨朵与豆瓣", ListRankingSource.HOT_SHOWS),
+    HOT_ANIMATION("热门番剧", "List · Bangumi", ListRankingSource.HOT_ANIME),
 }
 
 internal suspend fun <T> runCatchingCancellable(block: suspend () -> T): Result<T> = try {
@@ -134,7 +139,7 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
     private val calendarSyncMutex = Mutex()
     private val snapshotSaveMutex = Mutex()
     private val tmdb = TmdbRepository()
-    private val doubanRankings = DoubanRankingRepository(application.filesDir, tmdb)
+    private val listRankings = ListRankingRepository(application.filesDir)
     private val tvdb = TvdbScheduleRepository(tmdb = tmdb)
     private val mutableState = MutableStateFlow(ZhuijuUiState())
     private val rankingLoadLock = Any()
@@ -179,8 +184,8 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             // Keep startup network capacity available for the library and interactive searches.
             for (ranking in DiscoverRanking.entries) {
-                val collectionId = ranking.collectionId ?: continue
-                val items = doubanRankings.cachedRankingList(collectionId) ?: continue
+                val listSource = ranking.listSource ?: continue
+                val items = listRankings.cachedRankingList(listSource) ?: continue
                 mutableState.update {
                     if (ranking in it.loadingRankings || ranking in it.rankingItems) it
                     else it.withRankingResult(ranking, DoubanRankingResult(items, complete = true))
@@ -273,8 +278,7 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun loadRanking(ranking: DiscoverRanking, forceRefresh: Boolean = false) {
-        val collectionId = ranking.collectionId ?: return
-        val kind = ranking.kind ?: return
+        val listSource = ranking.listSource ?: return
         val shouldStart = synchronized(rankingLoadLock) {
             val current = mutableState.value
             if (ranking in current.loadingRankings || (!forceRefresh && ranking in current.loadedRankings)) {
@@ -293,7 +297,7 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             try {
-                val result = runCatchingCancellable { doubanRankings.load(collectionId, kind, forceRefresh) }
+                val result = runCatchingCancellable { listRankings.load(listSource, forceRefresh) }
                 result.onSuccess { rankingResult ->
                     mutableState.update { it.withRankingResult(ranking, rankingResult) }
                 }.onFailure { error ->

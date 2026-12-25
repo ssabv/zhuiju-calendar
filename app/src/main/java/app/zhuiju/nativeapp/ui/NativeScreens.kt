@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -399,7 +400,13 @@ internal fun DiscoverScreen(
         selectedRanking == DiscoverRanking.TRENDING -> state.trending
         else -> state.rankingItems[selectedRanking].orEmpty()
     }
+    val visibleResults = if (searching) results else results.take(20)
     val sectionTitle = if (searching) "搜索结果" else selectedRanking.label
+    val headerSubtitle = if (searching) {
+        "TMDB 剧集与电影 · 搜索结果仅用于展示资料"
+    } else {
+        selectedRanking.sourceNote + if (visibleResults.isEmpty()) "" else " · 精选 ${visibleResults.size} 部"
+    }
     val rankingError = state.rankingErrors[selectedRanking]
     val refreshing = when {
         searching -> state.loadingSearch
@@ -412,7 +419,13 @@ internal fun DiscoverScreen(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 54.dp, bottom = 170.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item { ScreenHeader("DISCOVER", "找一部想看的", "TMDB 剧集与电影 · 搜索结果仅用于展示资料") }
+            item {
+                ScreenHeader(
+                    "DISCOVER",
+                    "找一部想看的",
+                    headerSubtitle,
+                )
+            }
             item {
                 OutlinedTextField(
                     value = state.query,
@@ -448,31 +461,41 @@ internal fun DiscoverScreen(
                 )
             }
             item { RankingSwitcher(selectedRanking, onSelectRanking) }
-            item { SectionHeader(sectionTitle, "${results.size} 条") }
+            item {
+                SectionHeader(
+                    sectionTitle,
+                    if (searching) "${results.size} 条" else visibleResults.takeIf { it.isNotEmpty() }?.let { "TOP ${it.size}" },
+                )
+            }
             when {
                 searching && state.loadingSearch -> item { LoadingState("正在搜索 TMDB…") }
                 searching && state.error != null && results.isEmpty() -> item { EmptyState("搜索暂不可用", state.error) }
                 searching && results.isEmpty() -> item { EmptyState("没有找到相关内容", "试试剧名的另一种写法，或搜索英文原名。") }
                 !searching && selectedRanking != DiscoverRanking.TRENDING && refreshing && results.isEmpty() ->
-                    item { LoadingState("正在匹配 TMDB 内容…") }
+                    item { LoadingState("正在获取榜单…") }
                 !searching && rankingError != null ->
                     item { EmptyState(if (results.isEmpty()) "榜单暂不可用" else "榜单未完整更新", rankingError) }
                 !searching && selectedRanking != DiscoverRanking.TRENDING && results.isEmpty() ->
-                    item { EmptyState("暂无匹配内容", "暂时没有可确认的 TMDB 结果。") }
+                    item { EmptyState("暂无榜单内容", "下拉刷新，重新获取 List 榜单。") }
                 !searching && state.loadingTrending && results.isEmpty() -> item { LoadingState("正在获取热门内容…") }
                 !searching && state.error != null && results.isEmpty() -> item { EmptyState("推荐暂不可用", state.error) }
                 !searching && results.isEmpty() -> item { EmptyState("暂无推荐内容", "下拉刷新，重新获取热门剧集。") }
             }
-            items(results, key = { "discover-${it.key}" }) { item ->
+            itemsIndexed(visibleResults, key = { _, item -> "discover-${item.key}" }) { index, item ->
                 MediaRow(
                     item,
                     onClick = { onOpen(item) },
                     subscribed = state.library.entries[item.key]?.let { it.tracked && !it.dropped } == true,
+                    rank = if (searching) null else index + 1,
                 )
             }
             item {
                 Text(
-                    "数据与海报来自 TMDB · 搜索结果不会被用于播放或下载内容。",
+                    if (searching) {
+                        "数据与海报来自 TMDB · 搜索结果不会被用于播放或下载内容。"
+                    } else {
+                        "榜单数据来自 List · 详情由 TMDB 提供 · 仅用于发现内容。"
+                    },
                     color = Faint,
                     fontSize = 10.sp,
                     lineHeight = 15.sp,
