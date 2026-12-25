@@ -8,7 +8,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -39,10 +38,9 @@ class DiscoverRankingScreenTest {
     @Test
     fun firstNineRankedTitlesAndScoresFitAboveTheDockInThreeColumns() {
         val items = (1..12).map { rank ->
-            MediaItem("tmdb:tv:$rank", rank, MediaKind.SHOW, "剧名$rank", rating = 8.4)
+            MediaItem("tmdb:movie:$rank", rank, MediaKind.MOVIE, "片名$rank", rating = 8.4)
         }
-        val sections = listOf(RankingSection(items, label = "剧集"), RankingSection(items, label = "综艺"))
-        val state = ZhuijuUiState().withRankingResult(DiscoverRanking.GUDUO, RankingResult(sections))
+        val state = ZhuijuUiState().withRankingResult(DiscoverRanking.UPCOMING_MOVIES, RankingResult(listOf(RankingSection(items))))
         compose.setContent {
             ZhuijuTheme {
                 Box(Modifier.fillMaxSize().padding(top = 28.dp, bottom = 24.dp)) {
@@ -52,12 +50,15 @@ class DiscoverRankingScreenTest {
             }
         }
 
-        compose.onNodeWithText("国内热榜").assertIsSelected()
-        compose.onNodeWithText("近期上线").assertIsDisplayed()
-        compose.onNodeWithText("综艺").assertDoesNotExist()
+        compose.onNodeWithText("近期上线").assertIsSelected()
+        compose.onNodeWithText("待映电影").assertIsSelected()
+        val categories = listOf("近期上线", "国内热榜", "热门番剧", "全球热榜").map {
+            compose.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        }
+        assertTrue(categories.zipWithNext().all { (left, right) -> left.right <= right.left })
         val dockTop = compose.onNodeWithText("主页").fetchSemanticsNode().boundsInRoot.top
         val cells = (1..9).map { rank ->
-            compose.onNode(hasText("0$rank") and hasText("剧名$rank") and hasText("★8.4"))
+            compose.onNode(hasText("0$rank") and hasText("片名$rank") and hasText("★8.4"))
                 .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         }
         cells.chunked(3).forEach { row ->
@@ -89,7 +90,19 @@ class DiscoverRankingScreenTest {
                     onOpen = { detail = it },
                     onSelectRanking = { ranking ->
                         requests += ranking
-                        val data = if (ranking.category == RankingCategory.GLOBAL) charts else listOf(RankingSection(listOf(show)))
+                        val data = when (ranking) {
+                            DiscoverRanking.DOUBAN -> listOf(
+                                RankingSection(listOf(show), label = "热门剧集"),
+                                RankingSection(listOf(show), label = "国产剧"),
+                            )
+                            DiscoverRanking.ANIGAMER -> listOf(
+                                RankingSection(listOf(show), "人气榜", "月人气"),
+                                RankingSection(listOf(show), "人气榜", "年份榜"),
+                            )
+                            DiscoverRanking.UPCOMING_MOVIES -> listOf(RankingSection(listOf(movie)))
+                            DiscoverRanking.UPCOMING_SHOWS -> listOf(RankingSection(listOf(show)))
+                            else -> charts
+                        }
                         state.value = state.value.copy(selectedRanking = ranking).withRankingResult(ranking, RankingResult(data))
                     },
                     onSelectSection = { chart ->
@@ -99,7 +112,7 @@ class DiscoverRankingScreenTest {
                 )
             }
         }
-        compose.onNode(hasText("骨朵") and hasClickAction()).assertIsDisplayed()
+        compose.onNodeWithText("待映电影").assertIsSelected()
         compose.onNodeWithText("全球热榜").performClick()
         compose.onNodeWithText("全球").assertIsSelected()
         compose.onNodeWithText("美国").performClick()
@@ -111,17 +124,27 @@ class DiscoverRankingScreenTest {
         compose.onNodeWithText("剧集乙").performScrollTo().performClick()
         compose.runOnIdle {
             assertEquals(show, detail)
-            assertEquals(listOf(DiscoverRanking.GUDUO, DiscoverRanking.WORLD, DiscoverRanking.US), requests)
+            assertEquals(listOf(DiscoverRanking.UPCOMING_MOVIES, DiscoverRanking.WORLD, DiscoverRanking.US), requests)
         }
+        compose.onNodeWithText("国内热榜").performClick()
+        compose.onNodeWithText("豆瓣热榜").assertIsSelected()
+        listOf("骨朵", "芒果TV", "剧场", "看点").forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+        compose.onNodeWithText("热门剧集").performClick()
+        compose.onNodeWithText("国产剧").performClick()
+        compose.onNodeWithText("国产剧").assertIsDisplayed()
         compose.onNodeWithText("热门番剧").performClick()
-        compose.onNodeWithText("动画疯").performClick()
+        compose.onNodeWithText("动画疯").assertIsSelected()
+        compose.onNodeWithText("Bangumi").assertDoesNotExist()
+        compose.onNodeWithText("人气榜 · 月人气").performClick()
+        compose.onNodeWithText("人气榜 · 年份榜").performClick()
+        compose.onNodeWithText("人气榜 · 年份榜").assertIsDisplayed()
         compose.onNodeWithText("近期上线").performClick()
         compose.onNodeWithText("待映电影").assertIsSelected()
         compose.onNodeWithText("待播剧集").performClick()
         compose.runOnIdle {
             assertEquals(
                 listOf(
-                    DiscoverRanking.BANGUMI, DiscoverRanking.ANIGAMER,
+                    DiscoverRanking.DOUBAN, DiscoverRanking.ANIGAMER,
                     DiscoverRanking.UPCOMING_MOVIES, DiscoverRanking.UPCOMING_SHOWS,
                 ),
                 requests.takeLast(4),

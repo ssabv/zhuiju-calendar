@@ -33,12 +33,7 @@ enum class ListRankingSource(
     val path: String,
     val cacheKey: String = path.removeSuffix(".json").replace('/', '-') + "-v2",
 ) {
-    GUDUO_HOT("guduo-hot.json"),
     DOUBAN_HOT("douban-hot.json"),
-    MGTV_HOT("mgtv-hot.json"),
-    THEATER("theater-data.json"),
-    QQ_TEASER("qq-teaser.json"),
-    BANGUMI_HOT("bangumi-hot.json", "hot-anime"),
     ANIGAMER_HOT("anigamer-hot.json"),
     FLIX_WORLD("flixpatrol/world.json"),
     FLIX_US("flixpatrol/united-states.json"),
@@ -189,35 +184,15 @@ class ListRankingRepository(
             if (items.isNotEmpty()) add(RankingSection(items, group, label))
         }
 
-        fun charts(parent: JSONObject?, labels: Map<String, String>, group: String = "") {
-            if (parent == null) return
-            for ((key, label) in labels) section(parent.optJSONArray(key).jsonObjects(), label, group)
-        }
-
         when (source) {
-            ListRankingSource.GUDUO_HOT -> charts(
-                root.optJSONObject("categories"),
-                listOf("剧集", "综艺", "动漫", "电影").associateWith { it },
-            )
-            ListRankingSource.DOUBAN_HOT -> charts(
-                root,
-                mapOf(
+            ListRankingSource.DOUBAN_HOT -> {
+                val labels = mapOf(
                     "tv" to "热门剧集", "tv_domestic" to "国产剧", "tv_american" to "欧美剧",
                     "tv_japanese" to "日剧", "tv_korean" to "韩剧", "tv_animation" to "动漫",
                     "tv_documentary" to "纪录片", "show_domestic" to "国内综艺", "show_foreign" to "国外综艺",
-                ),
-            )
-            ListRankingSource.MGTV_HOT -> charts(root, mapOf("tv" to "剧集", "show" to "综艺"))
-            ListRankingSource.THEATER -> {
-                for (name in root.keys()) {
-                    charts(root.optJSONObject(name), mapOf("aired" to "已开播", "upcoming" to "即将开播"), name)
-                }
+                )
+                for ((key, label) in labels) section(root.optJSONArray(key).jsonObjects(), label)
             }
-            ListRankingSource.QQ_TEASER -> charts(
-                root.optJSONObject("channels"),
-                mapOf("tv" to "剧集", "movie" to "电影", "variety" to "综艺", "anime" to "动漫"),
-            )
-            ListRankingSource.BANGUMI_HOT -> section(root.optJSONArray("hot_anime").jsonObjects())
             ListRankingSource.ANIGAMER_HOT -> {
                 val lists = root.optJSONObject("lists")
                 section(lists?.optJSONObject("monthly").pages(), "月人气", "人气榜")
@@ -312,8 +287,8 @@ class ListRankingRepository(
                 it.savedAt > 0 && it.sections.isNotEmpty() && it.sections.all { section -> section.items.isNotEmpty() }
             }
         }
-        // The previous beta used one file. Only these two lists still have the same meaning.
-        if (key != "upcoming" && key != "hot-anime") return@runCatching null
+        // The previous beta used one file. Only the upcoming shows list still has the same meaning.
+        if (key != "upcoming") return@runCatching null
         val legacy = File(filesDir, "list-ranking-cache.json")
         if (!legacy.isFile) return@runCatching null
         val raw = JSONObject(legacy.readText()).optJSONObject("collections")?.optJSONObject(key)

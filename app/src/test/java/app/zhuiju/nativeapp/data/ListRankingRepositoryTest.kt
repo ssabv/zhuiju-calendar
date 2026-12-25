@@ -27,50 +27,24 @@ class ListRankingRepositoryTest {
     private val monthly = """{"lists":{"monthly":{"1":[$anime]}}}"""
 
     @Test
-    fun domesticSourcesLoadIndependentlyAndKeepTheirSubcharts() = runBlocking {
-        val repository = ListRankingRepository(directory.root)
-        val requests = mutableListOf<String>()
-        suspend fun load(source: ListRankingSource, body: String) = repository.load(source) { url ->
-            synchronized(requests) { requests += url.substringAfter("/data/") }
-            body
-        }.sections
-
-        val guduo = load(ListRankingSource.GUDUO_HOT, """{"categories":{"剧集":[$tv,$tv],"电影":[$film]}}""")
-        assertEquals(listOf("guduo-hot.json"), requests.distinct())
-        assertEquals(listOf("剧集", "电影"), guduo.map { it.label })
-        assertEquals(listOf("tmdb:tv:18", "tmdb:movie:18"), guduo.map { it.items.single().key })
-        assertEquals("https://image.tmdb.org/t/p/w500/p.jpg", guduo.first().items.single().posterUrl)
-        assertEquals(8.4, guduo.first().items.single().rating!!, 0.001)
-
-        val douban = load(ListRankingSource.DOUBAN_HOT, """{"tv":[$tv],"show_domestic":[$tv]}""")
-        assertEquals(listOf("热门剧集", "国内综艺"), douban.map { it.label })
-        val mango = load(ListRankingSource.MGTV_HOT, """{"tv":[$tv],"show":[$tv]}""")
-        assertEquals(listOf("剧集", "综艺"), mango.map { it.label })
-        val theaters = load(
-            ListRankingSource.THEATER,
-            """{"last_updated":"date","甲":{"aired":[$tv],"upcoming":[$tv]},"乙":{"aired":[$tv],"upcoming":[]}}""",
-        )
-        assertEquals(setOf("甲已开播", "甲即将开播", "乙已开播"), theaters.map { it.group + it.label }.toSet())
-        val teasers = load(
-            ListRankingSource.QQ_TEASER,
-            """{"channels":{"tv":[$tv],"movie":[{"tmdbId":5,"mediaType":"movie","displayTitle":"影片","teaser":"看点","genre":"冒险"}],"variety":[$tv],"anime":[$tv]}}""",
-        )
-        assertEquals(listOf("剧集", "电影", "综艺", "动漫"), teasers.map { it.label })
-        val teaser = teasers[1].items.single()
-        assertEquals("看点", teaser.summary)
-        assertEquals(listOf("冒险"), teaser.genres)
-        assertEquals(
-            listOf("guduo-hot.json", "douban-hot.json", "mgtv-hot.json", "theater-data.json", "qq-teaser.json"),
-            requests.distinct(),
-        )
+    fun doubanPreservesSubchartsAndDeduplicatesWithinEachChart() = runBlocking {
+        val result = ListRankingRepository(directory.root).load(ListRankingSource.DOUBAN_HOT) { url ->
+            assertTrue(url.endsWith("/data/douban-hot.json"))
+            """{"tv":[$tv,$tv],"tv_domestic":[$tv],"show_domestic":[$tv]}"""
+        }
+        assertEquals(listOf("热门剧集", "国产剧", "国内综艺"), result.sections.map { it.label })
+        assertTrue(result.sections.all { it.items.single().key == "tmdb:tv:18" })
+        val item = result.sections.first().items.single()
+        assertEquals("https://image.tmdb.org/t/p/w500/p.jpg", item.posterUrl)
+        assertEquals(8.4, item.rating!!, 0.001)
     }
 
     @Test
-    fun upcomingShowsStaySeparateFromMoviesAndBangumiSupportsBothKinds() = runBlocking {
+    fun upcomingShowsStaySeparateFromMoviesAndAniGamerSupportsBothKinds() = runBlocking {
         val repository = ListRankingRepository(directory.root)
         val shows = repository.load(ListRankingSource.DOUBAN_UPCOMING) { """{"items":[$film,$tv]}""" }
         assertEquals(MediaKind.SHOW, shows.sections.single().items.single().kind)
-        val mixed = repository.load(ListRankingSource.BANGUMI_HOT) { """{"hot_anime":[$film,$tv,$film]}""" }
+        val mixed = repository.load(ListRankingSource.ANIGAMER_HOT) { """{"lists":{"monthly":{"1":[$film,$tv,$film]}}}""" }
         assertEquals(listOf(MediaKind.MOVIE, MediaKind.SHOW), mixed.sections.single().items.map { it.kind })
     }
 
@@ -179,15 +153,15 @@ class ListRankingRepositoryTest {
     }
 
     @Test
-    fun unavailableAniGamerDoesNotAffectBangumiAndCancellationStopsRetries() = runBlocking {
+    fun unavailableAniGamerDoesNotAffectDoubanAndCancellationStopsRetries() = runBlocking {
         val repository = ListRankingRepository(directory.root)
         val failure = runCatching { repository.load(ListRankingSource.ANIGAMER_HOT) { throw IOException() } }
         assertTrue(failure.exceptionOrNull() is IOException)
-        val result = repository.load(ListRankingSource.BANGUMI_HOT) { """{"hot_anime":[$tv]}""" }
+        val result = repository.load(ListRankingSource.DOUBAN_HOT) { """{"tv":[$tv]}""" }
         assertEquals("剧集", result.sections.single().items.single().title)
         val cancelled = withTimeout(5_000) {
             runCatching {
-                repository.load(ListRankingSource.BANGUMI_HOT, forceRefresh = true) {
+                repository.load(ListRankingSource.DOUBAN_HOT, forceRefresh = true) {
                     throw CancellationException("cancelled fetch")
                 }
             }

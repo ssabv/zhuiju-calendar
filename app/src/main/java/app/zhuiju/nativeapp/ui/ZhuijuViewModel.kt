@@ -49,7 +49,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 
 enum class RankingCategory(val label: String) {
-    DOMESTIC("国内热榜"), ANIME("热门番剧"), GLOBAL("全球热榜"), UPCOMING("近期上线"),
+    UPCOMING("近期上线"), DOMESTIC("国内热榜"), ANIME("热门番剧"), GLOBAL("全球热榜"),
 }
 
 enum class DiscoverRanking(
@@ -57,12 +57,9 @@ enum class DiscoverRanking(
     val label: String,
     val listSource: ListRankingSource? = null,
 ) {
-    GUDUO(RankingCategory.DOMESTIC, "骨朵", ListRankingSource.GUDUO_HOT),
+    UPCOMING_MOVIES(RankingCategory.UPCOMING, "待映电影"),
+    UPCOMING_SHOWS(RankingCategory.UPCOMING, "待播剧集", ListRankingSource.DOUBAN_UPCOMING),
     DOUBAN(RankingCategory.DOMESTIC, "豆瓣热榜", ListRankingSource.DOUBAN_HOT),
-    MGTV(RankingCategory.DOMESTIC, "芒果TV", ListRankingSource.MGTV_HOT),
-    THEATER(RankingCategory.DOMESTIC, "剧场", ListRankingSource.THEATER),
-    TEASER(RankingCategory.DOMESTIC, "看点", ListRankingSource.QQ_TEASER),
-    BANGUMI(RankingCategory.ANIME, "Bangumi", ListRankingSource.BANGUMI_HOT),
     ANIGAMER(RankingCategory.ANIME, "动画疯", ListRankingSource.ANIGAMER_HOT),
     WORLD(RankingCategory.GLOBAL, "全球", ListRankingSource.FLIX_WORLD),
     US(RankingCategory.GLOBAL, "美国", ListRankingSource.FLIX_US),
@@ -72,8 +69,6 @@ enum class DiscoverRanking(
     KR(RankingCategory.GLOBAL, "韩国", ListRankingSource.FLIX_KR),
     JP(RankingCategory.GLOBAL, "日本", ListRankingSource.FLIX_JP),
     TRENDING(RankingCategory.GLOBAL, "正在流行"),
-    UPCOMING_MOVIES(RankingCategory.UPCOMING, "待映电影"),
-    UPCOMING_SHOWS(RankingCategory.UPCOMING, "待播剧集", ListRankingSource.DOUBAN_UPCOMING),
     ;
 
     val cacheKey: String get() = when (this) {
@@ -93,7 +88,7 @@ internal suspend fun <T> runCatchingCancellable(block: suspend () -> T): Result<
 
 data class ZhuijuUiState(
     val library: LibrarySnapshot = LibrarySnapshot(),
-    val selectedRanking: DiscoverRanking = DiscoverRanking.GUDUO,
+    val selectedRanking: DiscoverRanking = DiscoverRanking.UPCOMING_MOVIES,
     val rankingSections: Map<DiscoverRanking, List<RankingSection>> = emptyMap(),
     val selectedSections: Map<DiscoverRanking, RankingSection> = emptyMap(),
     val loadingRankings: Set<DiscoverRanking> = emptySet(),
