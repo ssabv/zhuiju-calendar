@@ -22,7 +22,7 @@ import org.json.JSONObject
 /** One network request and cache entry per file. Its subcharts are selected locally. */
 enum class ListRankingSource(
     val path: String,
-    val cacheKey: String = path.removeSuffix(".json").replace('/', '-'),
+    val cacheKey: String = path.removeSuffix(".json").replace('/', '-') + "-v2",
 ) {
     GUDUO_HOT("guduo-hot.json"),
     DOUBAN_HOT("douban-hot.json"),
@@ -63,6 +63,7 @@ internal data class RankingResult(
 class ListRankingRepository(
     private val filesDir: File,
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
+    private val enrich: suspend (List<MediaItem>) -> List<MediaItem> = { it },
 ) {
     private val cacheLock = Any()
     private val cache = mutableMapOf<String, RankingListCacheEntry>()
@@ -72,7 +73,11 @@ class ListRankingRepository(
         forceRefresh: Boolean = false,
         fetch: (String) -> String = ::readUrl,
     ): RankingResult = loadCached(source.cacheKey, forceRefresh) {
-        RankingResult(readItems(source, fetch))
+        val sections = readItems(source, fetch)
+        val enriched = enrich(sections.flatMap { it.items }).associateBy { it.key }
+        RankingResult(sections.map { section ->
+            section.copy(items = section.items.map { enriched[it.key] ?: it })
+        })
     }
 
     // Use the same daily, stale-on-error policy for the two existing TMDB-backed rankings.

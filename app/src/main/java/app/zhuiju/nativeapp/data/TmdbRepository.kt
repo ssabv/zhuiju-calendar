@@ -101,6 +101,33 @@ open class TmdbRepository(
             }
     }
 
+    /** Fill poster/rating for ranking entries that only carry a TMDB id (AniGamer, FlixPatrol). */
+    suspend fun enrichMissingPosters(items: List<MediaItem>): List<MediaItem> {
+        val missing = items.filter { it.posterUrl.isNullOrBlank() }.distinctBy { it.key }
+        if (missing.isEmpty()) return items
+        val enriched = coroutineScope {
+            missing.map { item ->
+                async {
+                    runCatching {
+                        val path = if (item.kind == MediaKind.MOVIE) "/movie/${item.id}" else "/tv/${item.id}"
+                        val detailed = toMediaItem(getJson(path, mapOf("language" to "zh-CN")), item.kind)
+                        if (detailed == null) item else item.copy(
+                            title = detailed.title.ifBlank { item.title },
+                            originalTitle = detailed.originalTitle.ifBlank { item.originalTitle },
+                            posterUrl = detailed.posterUrl ?: item.posterUrl,
+                            backdropUrl = detailed.backdropUrl ?: item.backdropUrl,
+                            summary = detailed.summary.ifBlank { item.summary },
+                            firstAirDate = detailed.firstAirDate ?: item.firstAirDate,
+                            rating = detailed.rating ?: item.rating,
+                            genres = detailed.genres.ifEmpty { item.genres },
+                        )
+                    }.getOrDefault(item)
+                }
+            }.awaitAll()
+        }.associateBy { it.key }
+        return items.map { enriched[it.key] ?: it }
+    }
+
     suspend fun detail(item: MediaItem): MediaItem = withContext(Dispatchers.IO) {
         val path = if (item.kind == MediaKind.MOVIE) "/movie/${item.id}" else "/tv/${item.id}"
         val raw = getJson(path, mapOf("language" to "zh-CN", "append_to_response" to "external_ids"))
