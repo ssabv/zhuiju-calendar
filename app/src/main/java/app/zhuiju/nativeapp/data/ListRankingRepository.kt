@@ -77,12 +77,29 @@ class ListRankingRepository(
         forceRefresh: Boolean = false,
         fetch: suspend (String) -> String = ::readUrl,
     ): RankingResult = loadCached(source.cacheKey, forceRefresh) {
-        val sections = readItems(source, fetch)
-        val enriched = enrich(sections.flatMap { it.items }).associateBy { it.key }
-        RankingResult(sections.map { section ->
-            section.copy(items = section.items.map { enriched[it.key] ?: it })
-        })
+        RankingResult(readItems(source, fetch))
     }
+
+    // Publish the chart immediately. Only fetch metadata for the selected subchart, reusing
+    // those posters wherever the same title appears without one in this feed.
+    internal suspend fun enrichSection(source: ListRankingSource, section: RankingSection): List<RankingSection>? =
+        withContext(Dispatchers.IO) {
+            val key = source.cacheKey
+            val entry = synchronized(cacheLock) { cache[key] } ?: return@withContext null
+            if (section !in entry.sections) return@withContext null
+            val missing = section.items.filter { it.posterUrl.isNullOrBlank() }
+            if (missing.isEmpty()) return@withContext null
+            val enriched = enrich(missing).associateBy { it.key }
+            currentCoroutineContext().ensureActive()
+            val sections = entry.sections.map { chart ->
+                chart.copy(items = chart.items.map { item ->
+                    if (item.posterUrl.isNullOrBlank()) enriched[item.key] ?: item else item
+                })
+            }
+            if (sections == entry.sections) return@withContext null
+            // Keep the original timestamp and discard late results after a refresh.
+            if (saveRankingList(key, entry.copy(sections = sections), expected = entry)) sections else null
+        }
 
     // Use the same daily, stale-on-error policy for the two existing TMDB-backed rankings.
     internal suspend fun loadCached(
@@ -105,7 +122,7 @@ class ListRankingRepository(
             return@withContext cached?.copy(stale = true) ?: throw IOException("榜单暂无可用内容")
         }
         if (!result.complete) return@withContext cached?.copy(stale = true) ?: result
-        saveRankingList(cacheKey, result.sections)
+        saveRankingList(cacheKey, RankingListCacheEntry(nowMillis(), result.sections))
         result
     }
 
@@ -299,9 +316,13 @@ class ListRankingRepository(
             .takeIf { it.savedAt > 0 && items.isNotEmpty() }
     }.getOrNull()
 
-    private fun saveRankingList(key: String, sections: List<RankingSection>) {
+    private fun saveRankingList(
+        key: String,
+        entry: RankingListCacheEntry,
+        expected: RankingListCacheEntry? = null,
+    ): Boolean {
         synchronized(cacheLock) {
-            val entry = RankingListCacheEntry(nowMillis(), sections)
+            if (expected != null && cache[key] !== expected) return false
             cache[key] = entry
             runCatching {
                 val cacheFile = cacheFile(key)
@@ -313,6 +334,7 @@ class ListRankingRepository(
                     temporary.delete()
                 }
             }
+            return true
         }
     }
 

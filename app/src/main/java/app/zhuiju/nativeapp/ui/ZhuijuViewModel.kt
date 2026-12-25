@@ -112,19 +112,24 @@ internal fun ZhuijuUiState.withSearchQuery(query: String): ZhuijuUiState = copy(
     error = null,
 )
 
-internal fun ZhuijuUiState.withRankingResult(ranking: DiscoverRanking, result: RankingResult): ZhuijuUiState {
+internal fun ZhuijuUiState.withRankingSections(ranking: DiscoverRanking, sections: List<RankingSection>): ZhuijuUiState {
     val previous = selectedSections[ranking]
-    val selected = result.sections.firstOrNull { it.group == previous?.group && it.label == previous.label }
-        ?: result.sections.firstOrNull { it.group == previous?.group }
-        ?: result.sections.firstOrNull()
+    val selected = sections.firstOrNull { it.group == previous?.group && it.label == previous.label }
+        ?: sections.firstOrNull { it.group == previous?.group }
+        ?: sections.firstOrNull() ?: return this
+    return copy(
+        rankingSections = rankingSections + (ranking to sections),
+        selectedSections = selectedSections + (ranking to selected),
+    )
+}
+
+internal fun ZhuijuUiState.withRankingResult(ranking: DiscoverRanking, result: RankingResult): ZhuijuUiState {
     val error = when {
         result.stale -> "更新失败，正在显示上次保存的榜单。"
         !result.complete -> "部分条目未能匹配，下拉刷新可重试。"
         else -> null
     }
-    return copy(
-        rankingSections = if (selected != null) rankingSections + (ranking to result.sections) else rankingSections,
-        selectedSections = if (selected != null) selectedSections + (ranking to selected) else selectedSections,
+    return withRankingSections(ranking, result.sections).copy(
         rankingErrors = if (error == null) rankingErrors - ranking else rankingErrors + (ranking to error),
     )
 }
@@ -171,6 +176,7 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
 
     private var refreshJob: Job? = null
     private var searchJob: Job? = null
+    private var rankingPosterJob: Job? = null
     private var detailJob: Job? = null
     private var calendarSyncJob: Job? = null
     private var libraryLoaded = false
@@ -276,6 +282,20 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
             if (section !in state.rankingSections[ranking].orEmpty()) state
             else state.copy(selectedSections = state.selectedSections + (ranking to section))
         }
+        loadSelectedPosters()
+    }
+
+    private fun loadSelectedPosters() {
+        rankingPosterJob?.cancel()
+        val current = mutableState.value
+        val ranking = current.selectedRanking
+        val source = ranking.listSource ?: return
+        val section = current.selectedSections[ranking] ?: return
+        if (ranking in current.loadingRankings || section.items.none { it.posterUrl.isNullOrBlank() }) return
+        rankingPosterJob = viewModelScope.launch {
+            val sections = listRankings.enrichSection(source, section) ?: return@launch
+            mutableState.update { it.withRankingSections(ranking, sections) }
+        }
     }
 
     fun refreshDiscover() {
@@ -297,6 +317,7 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun loadRanking(ranking: DiscoverRanking, forceRefresh: Boolean = false) {
+        rankingPosterJob?.cancel()
         synchronized(rankingLoadLock) {
             if (ranking in mutableState.value.loadingRankings) return
             mutableState.update {
@@ -324,6 +345,7 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
                 }
             } finally {
                 mutableState.update { it.copy(loadingRankings = it.loadingRankings - ranking) }
+                if (isActive && mutableState.value.selectedRanking == ranking) loadSelectedPosters()
             }
         }
     }

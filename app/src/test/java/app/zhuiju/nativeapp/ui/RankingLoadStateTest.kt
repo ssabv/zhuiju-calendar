@@ -62,6 +62,20 @@ class RankingLoadStateTest {
     }
 
     @Test
+    fun posterUpdateKeepsTheCurrentSelectionAndStaleWarning() {
+        val ranking = DiscoverRanking.ANIGAMER
+        val monthly = movie.copy(group = "人气榜", label = "月人气")
+        val yearly = movie.copy(group = "人气榜", label = "年份榜")
+        val state = ZhuijuUiState(selectedRanking = ranking)
+            .withRankingResult(ranking, RankingResult(listOf(yearly, monthly), stale = true))
+        val updatedYearly = yearly.copy(items = listOf(item.copy(posterUrl = "https://poster.test/year.jpg")))
+        val updated = state.withRankingSections(ranking, listOf(monthly, updatedYearly))
+        assertEquals(updatedYearly, updated.selectedSections[ranking])
+        assertTrue(ranking in state.rankingErrors)
+        assertEquals(state.rankingErrors, updated.rankingErrors)
+    }
+
+    @Test
     fun refreshKeepsSelectedPlatformAndChartWhenAvailable() {
         val ranking = DiscoverRanking.US
         val other = movie.copy(group = "HBO Max")

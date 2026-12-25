@@ -11,6 +11,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -108,20 +109,24 @@ open class TmdbRepository(
         val enriched = coroutineScope {
             missing.map { item ->
                 async {
-                    runCatching {
+                    try {
                         val path = if (item.kind == MediaKind.MOVIE) "/movie/${item.id}" else "/tv/${item.id}"
                         val detailed = toMediaItem(getJson(path, mapOf("language" to "zh-CN")), item.kind)
                         if (detailed == null) item else item.copy(
-                            title = detailed.title.ifBlank { item.title },
+                            title = detailed.title.takeUnless { it == "未命名" } ?: item.title,
                             originalTitle = detailed.originalTitle.ifBlank { item.originalTitle },
                             posterUrl = detailed.posterUrl ?: item.posterUrl,
                             backdropUrl = detailed.backdropUrl ?: item.backdropUrl,
                             summary = detailed.summary.ifBlank { item.summary },
                             firstAirDate = detailed.firstAirDate ?: item.firstAirDate,
-                            rating = detailed.rating ?: item.rating,
+                            rating = detailed.rating?.takeIf { it.isFinite() && it > 0 } ?: item.rating,
                             genres = detailed.genres.ifEmpty { item.genres },
                         )
-                    }.getOrDefault(item)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        item
+                    }
                 }
             }.awaitAll()
         }.associateBy { it.key }

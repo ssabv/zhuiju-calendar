@@ -6,6 +6,7 @@ import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -82,6 +83,59 @@ class ListRankingRepositoryTest {
         assertEquals(listOf("番剧", "电影", "剧集"), items.map { it.title })
         assertNull(items.first().posterUrl)
         assertEquals("2026", items.first().firstAirDate)
+    }
+
+    @Test
+    fun onlySelectedMissingPostersAreFetchedAndCacheKeepsItsOriginalLifetime() = runBlocking {
+        var now = 1_000L
+        val source = ListRankingSource.ANIGAMER_HOT
+        val requested = mutableListOf<String>()
+        val repository = ListRankingRepository(directory.root, enrich = { items ->
+            items.map { item ->
+                requested.add(item.key)
+                item.copy(posterUrl = "https://poster.test/${item.id}.jpg")
+            }
+        }) { now }
+        val result = repository.load(source) {
+            """{"lists":{"monthly":{"1":[$tv,$anime]},"yearly":{"1":[$anime,$film]}}}"""
+        }
+        assertTrue(requested.isEmpty())
+        now += 24 * 60 * 60 * 1_000L - 1
+        val updated = requireNotNull(repository.enrichSection(source, result.sections.first()))
+        assertEquals(listOf("tmdb:tv:1"), requested)
+        assertEquals(result.sections.first().items.first(), updated.first().items.first())
+        assertEquals("https://poster.test/1.jpg", updated.first().items.last().posterUrl)
+        assertEquals(updated.first().items.last(), updated.last().items.first())
+        assertNull(updated.last().items.last().posterUrl)
+        assertNull(repository.enrichSection(source, updated.first()))
+
+        now++
+        val reopened = ListRankingRepository(directory.root) { now }
+        assertEquals(RankingResult(updated, stale = true), reopened.cachedRankingList(source.cacheKey))
+        repository.enrichSection(source, updated.last())
+        assertEquals(listOf("tmdb:tv:1", "tmdb:movie:18"), requested)
+    }
+
+    @Test
+    fun posterResponseArrivingAfterRefreshCannotOverwriteNewerRanking() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val repository = ListRankingRepository(directory.root, enrich = { items ->
+            started.complete(Unit)
+            release.await()
+            items.map { it.copy(posterUrl = "https://poster.test/old.jpg") }
+        })
+        val source = ListRankingSource.ANIGAMER_HOT
+        val initial = repository.load(source) { monthly }
+        withTimeout(5_000) {
+            val pending = async { repository.enrichSection(source, initial.sections.single()) }
+            started.await()
+            val refreshed = repository.load(source, forceRefresh = true) { monthly.replace("番剧", "新番") }
+            release.complete(Unit)
+            assertNull(pending.await())
+            assertEquals(refreshed, repository.cachedRankingList(source.cacheKey))
+            assertEquals(refreshed, ListRankingRepository(directory.root).cachedRankingList(source.cacheKey))
+        }
     }
 
     @Test

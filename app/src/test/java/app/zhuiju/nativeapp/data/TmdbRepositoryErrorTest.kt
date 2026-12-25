@@ -1,5 +1,7 @@
 package app.zhuiju.nativeapp.data
 
+import app.zhuiju.nativeapp.domain.MediaItem
+import app.zhuiju.nativeapp.domain.MediaKind
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -40,6 +42,26 @@ class TmdbRepositoryErrorTest {
             direct.url.query.orEmpty().split('&').any { it.startsWith("api_key=") } ||
                 direct.getRequestProperty("Authorization")?.startsWith("Bearer ") == true,
         )
+    }
+
+    @Test
+    fun incompletePosterMetadataPreservesTheChartTitleAndScore() = runBlocking {
+        val requests = mutableListOf<String>()
+        val repository = object : TmdbRepository(baseUrl = "https://relay.test/tmdb", directApiKey = "") {
+            override fun openConnection(url: URL): HttpURLConnection {
+                requests += url.path
+                return TestConnection(url, 200, """{"id":1,"poster_path":"/new.jpg","vote_average":0}""")
+            }
+        }
+        val missing = MediaItem("tmdb:tv:1", 1, MediaKind.SHOW, "动画", rating = 8.7)
+        val complete = MediaItem("tmdb:movie:1", 1, MediaKind.MOVIE, "电影", posterUrl = "https://poster.test/a.jpg")
+        val items = repository.enrichMissingPosters(listOf(missing, complete, missing))
+        assertEquals(listOf("/tmdb/tv/1"), requests)
+        assertEquals(missing.title, items.first().title)
+        assertEquals(missing.rating, items.first().rating)
+        assertEquals("https://image.tmdb.org/t/p/w500/new.jpg", items.first().posterUrl)
+        assertEquals(complete, items[1])
+        assertEquals(items.first(), items.last())
     }
 
     @Test
