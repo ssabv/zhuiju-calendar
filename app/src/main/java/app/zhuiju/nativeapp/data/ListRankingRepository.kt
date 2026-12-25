@@ -62,8 +62,8 @@ internal data class RankingResult(
  */
 class ListRankingRepository(
     private val filesDir: File,
-    private val nowMillis: () -> Long = { System.currentTimeMillis() },
     private val enrich: suspend (List<MediaItem>) -> List<MediaItem> = { it },
+    private val nowMillis: () -> Long = { System.currentTimeMillis() },
 ) {
     private val cacheLock = Any()
     private val cache = mutableMapOf<String, RankingListCacheEntry>()
