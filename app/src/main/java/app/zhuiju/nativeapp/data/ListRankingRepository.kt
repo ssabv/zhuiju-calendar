@@ -7,19 +7,24 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
-import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -75,7 +80,7 @@ class ListRankingRepository(
     internal suspend fun load(
         source: ListRankingSource,
         forceRefresh: Boolean = false,
-        fetch: (String) -> String = ::readUrl,
+        fetch: suspend (String) -> String = ::readUrl,
     ): RankingResult = loadCached(source.cacheKey, forceRefresh) {
         val sections = readItems(source, fetch)
         val enriched = enrich(sections.flatMap { it.items }).associateBy { it.key }
@@ -117,18 +122,19 @@ class ListRankingRepository(
     }
 
     // Race all mirrors in parallel and take the first usable response (fastest wins).
-    private suspend fun readItems(source: ListRankingSource, fetch: (String) -> String): List<RankingSection> =
+    private suspend fun readItems(source: ListRankingSource, fetch: suspend (String) -> String): List<RankingSection> =
         coroutineScope {
             val results = Channel<Result<List<RankingSection>>>(Channel.UNLIMITED)
             val jobs = DATA_ENDPOINTS.map { endpoint ->
-                async(Dispatchers.IO) {
+                launch(Dispatchers.IO) {
                     val result = try {
                         val sections = parseItems(source, JSONObject(fetch("$endpoint${source.path}")))
                         if (sections.isEmpty()) throw IOException("榜单没有可识别的 TMDB 条目")
                         Result.success(sections)
                     } catch (cancellation: CancellationException) {
-                        if (!currentCoroutineContext().isActive) throw cancellation
-                        Result.failure(cancellation)
+                        // A cancelled child alone won't wake a parent waiting for its result.
+                        results.close(cancellation)
+                        throw cancellation
                     } catch (error: Exception) {
                         Result.failure(error)
                     }
@@ -148,25 +154,28 @@ class ListRankingRepository(
             }
         }
 
-    private fun readUrl(url: String): String {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 8_000
-            readTimeout = 16_000
-            instanceFollowRedirects = true
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", USER_AGENT)
-        }
-        try {
-            val status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (status !in 200..299) throw IOException("List 请求失败 ($status)")
-            if (body.isBlank()) throw IOException("List 返回空数据")
-            return body
-        } finally {
-            connection.disconnect()
-        }
+    private suspend fun readUrl(url: String): String = suspendCancellableCoroutine { continuation ->
+        val request = Request.Builder().url(url)
+            .header("Accept", "application/json")
+            .header("User-Agent", USER_AGENT)
+            .build()
+        val call = http.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val body = response.use {
+                        if (!it.isSuccessful) throw IOException("List 请求失败 (${it.code})")
+                        it.body?.string().orEmpty()
+                    }
+                    continuation.resume(body)
+                } catch (error: IOException) {
+                    continuation.resumeWithException(error)
+                }
+            }
+        })
     }
 
     private fun parseItems(source: ListRankingSource, root: JSONObject): List<RankingSection> = buildList {
@@ -337,6 +346,10 @@ class ListRankingRepository(
     private companion object {
         const val CACHE_TTL_MILLIS = 24L * 60 * 60 * 1_000
         const val USER_AGENT = "ZhuijuCalendar/0.1 (List ranking reader)"
+        val http = OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(16, TimeUnit.SECONDS)
+            .build()
         val FLIX_CHART_NAMES = mapOf(
             "movies" to "电影", "tv" to "剧集", "overall" to "综合", "kids_movies" to "儿童电影",
             "kids_tv" to "儿童剧集", "amazon_channels" to "Amazon 频道",

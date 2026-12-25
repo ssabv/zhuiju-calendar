@@ -3,8 +3,12 @@ package app.zhuiju.nativeapp.data
 import app.zhuiju.nativeapp.domain.MediaKind
 import java.io.IOException
 import java.net.URL
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -109,10 +113,15 @@ class ListRankingRepositoryTest {
     @Test
     fun invalidOrEmptyResponsesTryTheNextMirrorOfTheSameFile() = runBlocking {
         val hosts = mutableListOf<String>()
+        val started = CompletableDeferred<Unit>()
         val result = ListRankingRepository(directory.root).load(ListRankingSource.ANIGAMER_HOT) { url ->
             assertTrue(url.endsWith("/data/anigamer-hot.json"))
             val host = URL(url).host
-            synchronized(hosts) { hosts += host }
+            synchronized(hosts) {
+                hosts += host
+                if (hosts.size == 4) started.complete(Unit)
+            }
+            withTimeout(5_000) { started.await() }
             when (host) {
                 "gh.dpik.top" -> throw IOException("offline")
                 "gh-proxy.com" -> "<html>upstream error</html>"
@@ -125,6 +134,30 @@ class ListRankingRepositoryTest {
             hosts.toSet(),
         )
         assertEquals("番剧", result.sections.single().items.single().title)
+    }
+
+    @Test
+    fun firstUsableResponseCancelsSlowMirrors() = runBlocking {
+        val waiting = AtomicInteger()
+        val cancelled = AtomicInteger()
+        val othersStarted = CompletableDeferred<Unit>()
+        val result = withTimeout(5_000) {
+            ListRankingRepository(directory.root).load(ListRankingSource.ANIGAMER_HOT) { url ->
+                if (URL(url).host == "gh.dpik.top") {
+                    othersStarted.await()
+                    monthly
+                } else {
+                    try {
+                        if (waiting.incrementAndGet() == 3) othersStarted.complete(Unit)
+                        awaitCancellation()
+                    } finally {
+                        cancelled.incrementAndGet()
+                    }
+                }
+            }
+        }
+        assertEquals("番剧", result.sections.single().items.single().title)
+        assertEquals(3, cancelled.get())
     }
 
     @Test
@@ -152,14 +185,14 @@ class ListRankingRepositoryTest {
         assertTrue(failure.exceptionOrNull() is IOException)
         val result = repository.load(ListRankingSource.BANGUMI_HOT) { """{"hot_anime":[$tv]}""" }
         assertEquals("剧集", result.sections.single().items.single().title)
-        var attempts = 0
-        val cancelled = runCatching {
-            repository.load(ListRankingSource.BANGUMI_HOT, forceRefresh = true) {
-                attempts++
-                throw CancellationException()
+        val cancelled = withTimeout(5_000) {
+            runCatching {
+                repository.load(ListRankingSource.BANGUMI_HOT, forceRefresh = true) {
+                    throw CancellationException("cancelled fetch")
+                }
             }
         }
-        assertTrue(cancelled.exceptionOrNull() != null || cancelled.getOrNull()?.stale == true)
-        assertTrue(attempts in 1..4)
+        assertTrue(cancelled.exceptionOrNull() is CancellationException)
+        assertEquals("cancelled fetch", cancelled.exceptionOrNull()?.message)
     }
 }
