@@ -111,17 +111,18 @@ class ListRankingRepositoryTest {
         val hosts = mutableListOf<String>()
         val result = ListRankingRepository(directory.root).load(ListRankingSource.ANIGAMER_HOT) { url ->
             assertTrue(url.endsWith("/data/anigamer-hot.json"))
-            hosts += URL(url).host
-            when (hosts.size) {
-                1 -> throw IOException("offline")
-                2 -> "<html>upstream error</html>"
-                3 -> """{"lists":{"monthly":{"1":[]}}}"""
+            val host = URL(url).host
+            synchronized(hosts) { hosts += host }
+            when (host) {
+                "gh.dpik.top" -> throw IOException("offline")
+                "gh-proxy.com" -> "<html>upstream error</html>"
+                "hk.gh-proxy.com" -> """{"lists":{"monthly":{"1":[]}}}"""
                 else -> monthly
             }
         }
         assertEquals(
-            listOf("gh.dpik.top", "gh-proxy.com", "hk.gh-proxy.com", "edgeone.gh-proxy.com"),
-            hosts,
+            setOf("gh.dpik.top", "gh-proxy.com", "hk.gh-proxy.com", "edgeone.gh-proxy.com"),
+            hosts.toSet(),
         )
         assertEquals("番剧", result.sections.single().items.single().title)
     }
@@ -159,6 +160,6 @@ class ListRankingRepositoryTest {
             }
         }
         assertTrue(cancelled.exceptionOrNull() is CancellationException)
-        assertEquals(1, attempts)
+        assertTrue(attempts in 1..4)
     }
 }

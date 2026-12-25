@@ -13,6 +13,10 @@ import java.nio.charset.StandardCharsets
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -112,23 +116,37 @@ class ListRankingRepository(
         RankingResult(entry.sections, stale = nowMillis() - entry.savedAt !in 0L until CACHE_TTL_MILLIS)
     }
 
-    private suspend fun readItems(source: ListRankingSource, fetch: (String) -> String): List<RankingSection> {
-        var lastFailure: Exception? = null
-        for (endpoint in DATA_ENDPOINTS) {
-            currentCoroutineContext().ensureActive()
+    // Race all mirrors in parallel and take the first usable response (fastest wins).
+    private suspend fun readItems(source: ListRankingSource, fetch: (String) -> String): List<RankingSection> =
+        coroutineScope {
+            val results = Channel<Result<List<RankingSection>>>(Channel.UNLIMITED)
+            val jobs = DATA_ENDPOINTS.map { endpoint ->
+                async(Dispatchers.IO) {
+                    val result = try {
+                        val sections = parseItems(source, JSONObject(fetch("$endpoint${source.path}")))
+                        if (sections.isEmpty()) throw IOException("榜单没有可识别的 TMDB 条目")
+                        Result.success(sections)
+                    } catch (cancellation: CancellationException) {
+                        if (!currentCoroutineContext().isActive) throw cancellation
+                        Result.failure(cancellation)
+                    } catch (error: Exception) {
+                        Result.failure(error)
+                    }
+                    results.trySend(result)
+                }
+            }
             try {
-                val body = fetch("$endpoint${source.path}")
-                val sections = parseItems(source, JSONObject(body))
-                if (sections.isNotEmpty()) return sections
-                lastFailure = IOException("榜单没有可识别的 TMDB 条目")
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Exception) {
-                lastFailure = error
+                var lastFailure: Throwable? = null
+                repeat(DATA_ENDPOINTS.size) {
+                    val result = results.receive()
+                    result.getOrNull()?.let { return@coroutineScope it }
+                    lastFailure = result.exceptionOrNull()
+                }
+                throw IOException("List 榜单暂时无法加载，请下拉刷新重试。", lastFailure)
+            } finally {
+                jobs.forEach { it.cancel() }
             }
         }
-        throw IOException("List 榜单暂时无法加载，请下拉刷新重试。", lastFailure)
-    }
 
     private fun readUrl(url: String): String {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
