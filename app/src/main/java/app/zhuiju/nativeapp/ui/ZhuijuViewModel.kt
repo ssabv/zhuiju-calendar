@@ -3,10 +3,12 @@ package app.zhuiju.nativeapp.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import app.zhuiju.nativeapp.data.DoubanRankingResult
+import app.zhuiju.nativeapp.data.DoubanRankingRepository
 import app.zhuiju.nativeapp.data.LibraryStore
 import app.zhuiju.nativeapp.data.ListRankingRepository
 import app.zhuiju.nativeapp.data.ListRankingSource
+import app.zhuiju.nativeapp.data.RankingResult
+import app.zhuiju.nativeapp.data.RankingSection
 import app.zhuiju.nativeapp.data.SystemCalendarSync
 import app.zhuiju.nativeapp.data.TmdbRepository
 import app.zhuiju.nativeapp.data.TvdbScheduleRepository
@@ -46,15 +48,48 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 
+enum class RankingCategory(val label: String) {
+    DOMESTIC("国内"), ANIME("番剧"), GLOBAL("全球"), UPCOMING("即将"),
+}
+
 enum class DiscoverRanking(
+    val category: RankingCategory,
     val label: String,
-    val sourceNote: String,
     val listSource: ListRankingSource? = null,
 ) {
-    TRENDING("正在流行", "TMDB 实时推荐"),
-    UPCOMING_MOVIES("即将上映", "List · 豆瓣即将", ListRankingSource.UPCOMING),
-    HOT_TV("全站热榜", "List · 骨朵与豆瓣", ListRankingSource.HOT_SHOWS),
-    HOT_ANIMATION("热门番剧", "List · Bangumi", ListRankingSource.HOT_ANIME),
+    GUDUO(RankingCategory.DOMESTIC, "骨朵", ListRankingSource.GUDUO_HOT),
+    DOUBAN(RankingCategory.DOMESTIC, "豆瓣热榜", ListRankingSource.DOUBAN_HOT),
+    MGTV(RankingCategory.DOMESTIC, "芒果TV", ListRankingSource.MGTV_HOT),
+    THEATER(RankingCategory.DOMESTIC, "剧场", ListRankingSource.THEATER),
+    TEASER(RankingCategory.DOMESTIC, "看点", ListRankingSource.QQ_TEASER),
+    BANGUMI(RankingCategory.ANIME, "Bangumi", ListRankingSource.BANGUMI_HOT),
+    ANIGAMER(RankingCategory.ANIME, "动画疯", ListRankingSource.ANIGAMER_HOT),
+    WORLD(RankingCategory.GLOBAL, "全球", ListRankingSource.FLIX_WORLD),
+    US(RankingCategory.GLOBAL, "美国", ListRankingSource.FLIX_US),
+    TW(RankingCategory.GLOBAL, "台湾", ListRankingSource.FLIX_TW),
+    HK(RankingCategory.GLOBAL, "香港", ListRankingSource.FLIX_HK),
+    SG(RankingCategory.GLOBAL, "新加坡", ListRankingSource.FLIX_SG),
+    KR(RankingCategory.GLOBAL, "韩国", ListRankingSource.FLIX_KR),
+    JP(RankingCategory.GLOBAL, "日本", ListRankingSource.FLIX_JP),
+    TRENDING(RankingCategory.GLOBAL, "正在流行"),
+    UPCOMING_MOVIES(RankingCategory.UPCOMING, "即将上映"),
+    UPCOMING_SHOWS(RankingCategory.UPCOMING, "即将开播", ListRankingSource.DOUBAN_UPCOMING),
+    ;
+
+    val cacheKey: String get() = when (this) {
+        UPCOMING_MOVIES -> "movie_soon"
+        TRENDING -> "tmdb-trending"
+        else -> requireNotNull(listSource).cacheKey
+    }
+
+    val sourceNote: String get() = when {
+        this == TRENDING -> "TMDB 每周热门"
+        this == UPCOMING_MOVIES -> "豆瓣电影 · TMDB 匹配"
+        this == UPCOMING_SHOWS -> "List · 豆瓣待播剧集"
+        this == TEASER -> "List · 爱优腾芒哔看点"
+        category == RankingCategory.GLOBAL -> "List · FlixPatrol · $label"
+        else -> "List · $label"
+    }
 }
 
 internal suspend fun <T> runCatchingCancellable(block: suspend () -> T): Result<T> = try {
@@ -67,15 +102,13 @@ internal suspend fun <T> runCatchingCancellable(block: suspend () -> T): Result<
 
 data class ZhuijuUiState(
     val library: LibrarySnapshot = LibrarySnapshot(),
-    val trending: List<MediaItem> = emptyList(),
-    val selectedRanking: DiscoverRanking = DiscoverRanking.TRENDING,
-    val rankingItems: Map<DiscoverRanking, List<MediaItem>> = emptyMap(),
+    val selectedRanking: DiscoverRanking = DiscoverRanking.GUDUO,
+    val rankingSections: Map<DiscoverRanking, List<RankingSection>> = emptyMap(),
+    val selectedSections: Map<DiscoverRanking, RankingSection> = emptyMap(),
     val loadingRankings: Set<DiscoverRanking> = emptySet(),
-    val loadedRankings: Set<DiscoverRanking> = emptySet(),
     val rankingErrors: Map<DiscoverRanking, String> = emptyMap(),
     val searchResults: List<MediaItem> = emptyList(),
     val query: String = "",
-    val loadingTrending: Boolean = false,
     val loadingSearch: Boolean = false,
     val loadingDetail: Boolean = false,
     val refreshing: Boolean = false,
@@ -93,18 +126,22 @@ internal fun ZhuijuUiState.withSearchQuery(query: String): ZhuijuUiState = copy(
     error = null,
 )
 
-internal fun ZhuijuUiState.withRankingResult(ranking: DiscoverRanking, result: DoubanRankingResult): ZhuijuUiState =
-    copy(
-        rankingItems = if (result.complete || result.items.isNotEmpty()) {
-            rankingItems + (ranking to result.items)
-        } else {
-            rankingItems
-        },
-        loadedRankings = if (result.complete) loadedRankings + ranking else loadedRankings - ranking,
-        rankingErrors = if (result.complete) rankingErrors - ranking else {
-            rankingErrors + (ranking to "部分条目未能匹配，下拉刷新可重试。")
-        },
+internal fun ZhuijuUiState.withRankingResult(ranking: DiscoverRanking, result: RankingResult): ZhuijuUiState {
+    val previous = selectedSections[ranking]
+    val selected = result.sections.firstOrNull { it.group == previous?.group && it.label == previous.label }
+        ?: result.sections.firstOrNull { it.group == previous?.group }
+        ?: result.sections.firstOrNull()
+    val error = when {
+        result.stale -> "更新失败，正在显示上次保存的榜单。"
+        !result.complete -> "部分条目未能匹配，下拉刷新可重试。"
+        else -> null
+    }
+    return copy(
+        rankingSections = if (selected != null) rankingSections + (ranking to result.sections) else rankingSections,
+        selectedSections = if (selected != null) selectedSections + (ranking to selected) else selectedSections,
+        rankingErrors = if (error == null) rankingErrors - ranking else rankingErrors + (ranking to error),
     )
+}
 
 internal fun trackedShows(snapshot: LibrarySnapshot): List<MediaItem> = snapshot.entries.entries
     .asSequence()
@@ -140,6 +177,7 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
     private val snapshotSaveMutex = Mutex()
     private val tmdb = TmdbRepository()
     private val listRankings = ListRankingRepository(application.filesDir)
+    private val doubanRankings by lazy { DoubanRankingRepository(application.filesDir, tmdb) }
     private val tvdb = TvdbScheduleRepository(tmdb = tmdb)
     private val mutableState = MutableStateFlow(ZhuijuUiState())
     private val rankingLoadLock = Any()
@@ -180,18 +218,6 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         refresh()
-        loadTrending()
-        viewModelScope.launch {
-            // Keep startup network capacity available for the library and interactive searches.
-            for (ranking in DiscoverRanking.entries) {
-                val listSource = ranking.listSource ?: continue
-                val items = listRankings.cachedRankingList(listSource) ?: continue
-                mutableState.update {
-                    if (ranking in it.loadingRankings || ranking in it.rankingItems) it
-                    else it.withRankingResult(ranking, DoubanRankingResult(items, complete = true))
-                }
-            }
-        }
     }
 
     fun syncSystemCalendar() {
@@ -236,16 +262,6 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun loadTrending() {
-        mutableState.update { it.copy(loadingTrending = it.trending.isEmpty()) }
-        viewModelScope.launch {
-            runCatchingCancellable { tmdb.trending() }
-                .onSuccess { items -> mutableState.update { it.copy(trending = items, error = null) } }
-                .onFailure { error -> mutableState.update { it.copy(error = error.message ?: "暂时无法连接 TMDB") } }
-            mutableState.update { it.copy(loadingTrending = false) }
-        }
-    }
-
     fun search(query: String) {
         mutableState.update { it.withSearchQuery(query) }
         searchJob?.cancel()
@@ -268,50 +284,60 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
         loadRanking(ranking)
     }
 
+    fun selectRankingSection(section: RankingSection) {
+        mutableState.update { state ->
+            val ranking = state.selectedRanking
+            if (section !in state.rankingSections[ranking].orEmpty()) state
+            else state.copy(selectedSections = state.selectedSections + (ranking to section))
+        }
+    }
+
     fun refreshDiscover() {
         val current = mutableState.value
-        when {
-            current.query.isNotBlank() -> search(current.query)
-            current.selectedRanking == DiscoverRanking.TRENDING -> loadTrending()
-            else -> loadRanking(current.selectedRanking, forceRefresh = true)
+        if (current.query.isNotBlank()) search(current.query)
+        else loadRanking(current.selectedRanking, forceRefresh = true)
+    }
+
+    private suspend fun fetchRanking(ranking: DiscoverRanking, forceRefresh: Boolean): RankingResult {
+        ranking.listSource?.let { return listRankings.load(it, forceRefresh) }
+        return listRankings.loadCached(ranking.cacheKey, forceRefresh) {
+            if (ranking == DiscoverRanking.UPCOMING_MOVIES) {
+                val movies = doubanRankings.load(ranking.cacheKey, MediaKind.MOVIE, forceRefresh)
+                RankingResult(listOf(RankingSection(movies.items)), complete = movies.complete)
+            } else {
+                RankingResult(listOf(RankingSection(tmdb.trending().distinctBy { it.key })))
+            }
         }
     }
 
     private fun loadRanking(ranking: DiscoverRanking, forceRefresh: Boolean = false) {
-        val listSource = ranking.listSource ?: return
-        val shouldStart = synchronized(rankingLoadLock) {
-            val current = mutableState.value
-            if (ranking in current.loadingRankings || (!forceRefresh && ranking in current.loadedRankings)) {
-                false
-            } else {
-                mutableState.update {
-                    it.copy(
-                        loadingRankings = it.loadingRankings + ranking,
-                        rankingErrors = it.rankingErrors - ranking,
-                    )
-                }
-                true
+        synchronized(rankingLoadLock) {
+            if (ranking in mutableState.value.loadingRankings) return
+            mutableState.update {
+                it.copy(
+                    loadingRankings = it.loadingRankings + ranking,
+                    rankingErrors = it.rankingErrors - ranking,
+                )
             }
         }
-        if (!shouldStart) return
-
         viewModelScope.launch {
             try {
-                val result = runCatchingCancellable { listRankings.load(listSource, forceRefresh) }
+                // Show even expired data while the selected feed tries its mirrors.
+                val cached = listRankings.cachedRankingList(ranking.cacheKey)
+                if (cached != null) {
+                    mutableState.update { it.withRankingResult(ranking, cached.copy(stale = false)) }
+                    if (!cached.stale && !forceRefresh) return@launch
+                }
+                val result = runCatchingCancellable { fetchRanking(ranking, forceRefresh) }
                 result.onSuccess { rankingResult ->
                     mutableState.update { it.withRankingResult(ranking, rankingResult) }
                 }.onFailure { error ->
                     mutableState.update {
-                        it.copy(
-                            loadedRankings = it.loadedRankings - ranking,
-                            rankingErrors = it.rankingErrors + (ranking to (error.message ?: "榜单暂时无法加载")),
-                        )
+                        it.copy(rankingErrors = it.rankingErrors + (ranking to (error.message ?: "榜单暂时无法加载")))
                     }
                 }
             } finally {
-                mutableState.update {
-                    it.copy(loadingRankings = it.loadingRankings - ranking)
-                }
+                mutableState.update { it.copy(loadingRankings = it.loadingRankings - ranking) }
             }
         }
     }

@@ -1,35 +1,70 @@
 package app.zhuiju.nativeapp.ui
 
-import app.zhuiju.nativeapp.data.DoubanRankingResult
+import app.zhuiju.nativeapp.data.ListRankingSource
+import app.zhuiju.nativeapp.data.RankingResult
+import app.zhuiju.nativeapp.data.RankingSection
 import app.zhuiju.nativeapp.domain.MediaItem
 import app.zhuiju.nativeapp.domain.MediaKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RankingLoadStateTest {
+    private val item = MediaItem("tmdb:movie:1", 1, MediaKind.MOVIE, "Example")
+    private val movie = RankingSection(listOf(item), "Netflix", "电影")
+
     @Test
-    fun partialResultKeepsItemsAndAllowsRetry() {
-        val ranking = DiscoverRanking.UPCOMING_MOVIES
-        val item = MediaItem("tmdb:movie:1", 1, MediaKind.MOVIE, "Example")
-        val result = DoubanRankingResult(listOf(item), complete = false)
-
-        val updated = ZhuijuUiState().withRankingResult(ranking, result)
-
-        assertEquals(result.items, updated.rankingItems[ranking])
-        assertTrue(ranking in updated.rankingErrors)
-        assertFalse(ranking in updated.loadedRankings)
+    fun eachFeedHasItsOwnCacheAndAnEntryInDiscover() {
+        val rankings = DiscoverRanking.entries
+        assertEquals(listOf("国内", "番剧", "全球", "即将"), RankingCategory.entries.map { it.label })
+        assertEquals(ListRankingSource.entries.toSet(), rankings.mapNotNull { it.listSource }.toSet())
+        assertEquals(rankings.size, rankings.distinctBy { it.cacheKey }.size)
+        assertEquals("movie_soon", DiscoverRanking.UPCOMING_MOVIES.cacheKey)
+        assertNull(DiscoverRanking.UPCOMING_MOVIES.listSource)
+        assertEquals(ListRankingSource.DOUBAN_UPCOMING, DiscoverRanking.UPCOMING_SHOWS.listSource)
+        assertEquals(
+            listOf("world", "united-states", "taiwan", "hong-kong", "singapore", "south-korea", "japan")
+                .map { "flixpatrol/$it.json" },
+            rankings.filter { it.category == RankingCategory.GLOBAL }.mapNotNull { it.listSource?.path },
+        )
     }
 
     @Test
-    fun successfulRetryClearsThePriorRankingError() {
-        val ranking = DiscoverRanking.HOT_TV
-        val initial = ZhuijuUiState(rankingErrors = mapOf(ranking to "temporary failure"))
+    fun partialMovieMatchesStayVisibleUntilSuccessfulRetry() {
+        val ranking = DiscoverRanking.UPCOMING_MOVIES
+        val partial = ZhuijuUiState().withRankingResult(ranking, RankingResult(listOf(movie), complete = false))
+        assertEquals(movie, partial.selectedSections[ranking])
+        assertTrue(ranking in partial.rankingErrors)
 
-        val updated = initial.withRankingResult(ranking, DoubanRankingResult(emptyList(), complete = true))
-
+        val updated = partial.withRankingResult(ranking, RankingResult(listOf(movie)))
         assertTrue(updated.rankingErrors.isEmpty())
-        assertTrue(ranking in updated.loadedRankings)
+    }
+
+    @Test
+    fun staleResultOnlyAffectsItsOwnRankingAndDoesNotChangeTheVisibleBoard() {
+        val current = DiscoverRanking.WORLD
+        val failed = DiscoverRanking.ANIGAMER
+        val initial = ZhuijuUiState(selectedRanking = current)
+            .withRankingResult(current, RankingResult(listOf(movie)))
+        val updated = initial.withRankingResult(failed, RankingResult(listOf(movie.copy(group = "人气榜")), stale = true))
+        assertEquals(current, updated.selectedRanking)
+        assertEquals(movie, updated.selectedSections[current])
+        assertEquals(setOf(failed), updated.rankingErrors.keys)
+    }
+
+    @Test
+    fun refreshKeepsSelectedPlatformAndChartWhenAvailable() {
+        val ranking = DiscoverRanking.US
+        val other = movie.copy(group = "HBO Max")
+        val refreshed = movie.copy(items = listOf(item.copy(title = "New title")))
+        val state = ZhuijuUiState().withRankingResult(ranking, RankingResult(listOf(movie)))
+            .withRankingResult(ranking, RankingResult(listOf(other, refreshed)))
+        assertEquals(refreshed, state.selectedSections[ranking])
+
+        val removed = state.withRankingResult(ranking, RankingResult(listOf(other)))
+        assertEquals(other, removed.selectedSections[ranking])
+        assertFalse(ranking in removed.rankingErrors)
     }
 }

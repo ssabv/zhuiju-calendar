@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,6 +40,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -59,6 +62,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,6 +85,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.zhuiju.nativeapp.data.RankingSection
 import app.zhuiju.nativeapp.data.hasCalendarPermissions
 import app.zhuiju.nativeapp.domain.Airing
 import app.zhuiju.nativeapp.domain.CustomSchedule
@@ -171,6 +176,7 @@ fun NativeAppContent(viewModel: ZhuijuViewModel = viewModel()) {
                                 viewModel::refreshDiscover,
                                 viewModel::openDetail,
                                 viewModel::selectRanking,
+                                viewModel::selectRankingSection,
                             )
                             MainTab.CALENDAR -> CalendarScreen(state.library, viewModel::openDetail)
                             MainTab.LIBRARY -> LibraryScreen(
@@ -392,27 +398,27 @@ internal fun DiscoverScreen(
     onRefresh: () -> Unit,
     onOpen: (MediaItem) -> Unit,
     onSelectRanking: (DiscoverRanking) -> Unit = {},
+    onSelectSection: (RankingSection) -> Unit = {},
 ) {
     val searching = state.query.isNotBlank()
     val selectedRanking = state.selectedRanking
-    val results = when {
-        searching -> state.searchResults
-        selectedRanking == DiscoverRanking.TRENDING -> state.trending
-        else -> state.rankingItems[selectedRanking].orEmpty()
+    LaunchedEffect(searching) {
+        if (!searching) onSelectRanking(selectedRanking)
     }
+    val section = state.selectedSections[selectedRanking]
+    val results = if (searching) state.searchResults else section?.items.orEmpty()
     val visibleResults = if (searching) results else results.take(20)
-    val sectionTitle = if (searching) "搜索结果" else selectedRanking.label
+    val sectionTitle = if (searching) "搜索结果" else {
+        listOf(section?.group.orEmpty().ifBlank { selectedRanking.label }, section?.label.orEmpty())
+            .filter(String::isNotBlank).joinToString(" · ")
+    }
     val headerSubtitle = if (searching) {
         "TMDB 剧集与电影 · 搜索结果仅用于展示资料"
     } else {
         selectedRanking.sourceNote + if (visibleResults.isEmpty()) "" else " · 精选 ${visibleResults.size} 部"
     }
     val rankingError = state.rankingErrors[selectedRanking]
-    val refreshing = when {
-        searching -> state.loadingSearch
-        selectedRanking == DiscoverRanking.TRENDING -> state.loadingTrending
-        else -> selectedRanking in state.loadingRankings
-    }
+    val refreshing = if (searching) state.loadingSearch else selectedRanking in state.loadingRankings
     PullToRefreshBox(isRefreshing = refreshing && results.isNotEmpty(), onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -460,7 +466,17 @@ internal fun DiscoverScreen(
                     ),
                 )
             }
-            item { RankingSwitcher(selectedRanking, onSelectRanking) }
+            if (!searching) {
+                item {
+                    RankingSwitcher(
+                        selectedRanking,
+                        state.rankingSections[selectedRanking].orEmpty(),
+                        section,
+                        onSelectRanking,
+                        onSelectSection,
+                    )
+                }
+            }
             item {
                 SectionHeader(
                     sectionTitle,
@@ -471,15 +487,11 @@ internal fun DiscoverScreen(
                 searching && state.loadingSearch -> item { LoadingState("正在搜索 TMDB…") }
                 searching && state.error != null && results.isEmpty() -> item { EmptyState("搜索暂不可用", state.error) }
                 searching && results.isEmpty() -> item { EmptyState("没有找到相关内容", "试试剧名的另一种写法，或搜索英文原名。") }
-                !searching && selectedRanking != DiscoverRanking.TRENDING && refreshing && results.isEmpty() ->
-                    item { LoadingState("正在获取榜单…") }
+                !searching && refreshing && results.isEmpty() -> item { LoadingState("正在获取榜单…") }
                 !searching && rankingError != null ->
                     item { EmptyState(if (results.isEmpty()) "榜单暂不可用" else "榜单未完整更新", rankingError) }
-                !searching && selectedRanking != DiscoverRanking.TRENDING && results.isEmpty() ->
-                    item { EmptyState("暂无榜单内容", "下拉刷新，重新获取 List 榜单。") }
-                !searching && state.loadingTrending && results.isEmpty() -> item { LoadingState("正在获取热门内容…") }
-                !searching && state.error != null && results.isEmpty() -> item { EmptyState("推荐暂不可用", state.error) }
-                !searching && results.isEmpty() -> item { EmptyState("暂无推荐内容", "下拉刷新，重新获取热门剧集。") }
+                !searching && results.isEmpty() ->
+                    item { EmptyState("暂无榜单内容", "下拉刷新，重新获取榜单。") }
             }
             itemsIndexed(visibleResults, key = { _, item -> "discover-${item.key}" }) { index, item ->
                 MediaRow(
@@ -491,10 +503,11 @@ internal fun DiscoverScreen(
             }
             item {
                 Text(
-                    if (searching) {
-                        "数据与海报来自 TMDB · 搜索结果不会被用于播放或下载内容。"
-                    } else {
-                        "榜单数据来自 List · 详情由 TMDB 提供 · 仅用于发现内容。"
+                    when {
+                        searching -> "数据与海报来自 TMDB · 搜索结果不会被用于播放或下载内容。"
+                        selectedRanking == DiscoverRanking.TRENDING -> "数据与海报来自 TMDB · 仅用于发现内容。"
+                        selectedRanking == DiscoverRanking.UPCOMING_MOVIES -> "榜单来自豆瓣 · 详情由 TMDB 提供。"
+                        else -> "榜单数据来自 List · 详情由 TMDB 提供 · 仅用于发现内容。"
                     },
                     color = Faint,
                     fontSize = 10.sp,
@@ -506,17 +519,108 @@ internal fun DiscoverScreen(
 }
 
 @Composable
-private fun RankingSwitcher(selected: DiscoverRanking, onSelect: (DiscoverRanking) -> Unit) {
+private fun RankingSwitcher(
+    selected: DiscoverRanking,
+    sections: List<RankingSection>,
+    section: RankingSection?,
+    onSelect: (DiscoverRanking) -> Unit,
+    onSelectSection: (RankingSection) -> Unit,
+) {
+    val sources = DiscoverRanking.entries.filter { it.category == selected.category }
+    val groups = sections.map { it.group }.distinct()
+    val charts = sections.filter { it.group == section?.group }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        RankingPills(RankingCategory.entries, selected.category, { it.label }) { category ->
+            if (category != selected.category) onSelect(DiscoverRanking.entries.first { it.category == category })
+        }
+        val global = selected.category == RankingCategory.GLOBAL
+        val flixPatrol = global && selected != DiscoverRanking.TRENDING
+        key(selected.category) {
+            if (global) {
+                RankingPills(
+                    listOf(if (flixPatrol) selected else DiscoverRanking.WORLD, DiscoverRanking.TRENDING),
+                    selected,
+                    { if (it == DiscoverRanking.TRENDING) it.label else "FlixPatrol" },
+                    onSelect,
+                )
+            } else {
+                RankingPills(sources, selected, { it.label }, onSelect)
+            }
+        }
+        key(selected) {
+            if (flixPatrol || groups.size > 1 || charts.size > 5) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (flixPatrol) {
+                        RankingMenu(sources.filter { it.listSource != null }, selected, { it.label }, onSelect)
+                    }
+                    if (section != null && groups.size > 1) {
+                        RankingMenu(groups, section.group, { it }) { group ->
+                            onSelectSection(
+                                sections.firstOrNull { it.group == group && it.label == section.label }
+                                    ?: sections.first { it.group == group },
+                            )
+                        }
+                    }
+                    if (section != null && charts.size > 1) {
+                        RankingMenu(charts, section, { it.label }, onSelectSection)
+                    }
+                }
+            } else if (section != null && charts.size > 1) {
+                RankingPills(charts, section, { it.label }, onSelectSection)
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> RankingMenu(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(999.dp)
+    Box {
+        Row(
+            Modifier.clip(shape).background(CardWhite).border(1.dp, Hairline, shape)
+                .clickable { expanded = true }.padding(horizontal = 13.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(label(selected), color = InkSoft, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            Icon(ChevronRightIcon, null, Modifier.size(13.dp).graphicsLayer { rotationZ = 90f }, tint = InkSoft)
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 320.dp),
+            shape = RoundedCornerShape(16.dp),
+            containerColor = CardWhite,
+        ) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(label(option), color = if (option == selected) Accent else InkSoft, fontSize = 13.sp) },
+                    onClick = {
+                        expanded = false
+                        onSelect(option)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> RankingPills(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        DiscoverRanking.entries.forEach { ranking ->
-            val active = ranking == selected
+        options.forEach { option ->
+            val active = option == selected
             val shape = RoundedCornerShape(999.dp)
             val interaction = remember { MutableInteractionSource() }
             Text(
-                ranking.label,
+                label(option),
                 color = if (active) CardWhite else InkSoft,
                 fontSize = 12.sp,
                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
@@ -531,7 +635,7 @@ private fun RankingSwitcher(selected: DiscoverRanking, onSelect: (DiscoverRankin
                         interactionSource = interaction,
                         indication = null,
                         role = Role.RadioButton,
-                        onClick = { onSelect(ranking) },
+                        onClick = { onSelect(option) },
                     )
                     .padding(horizontal = 13.dp, vertical = 9.dp),
             )

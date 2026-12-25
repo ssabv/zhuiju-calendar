@@ -13,27 +13,45 @@ import java.nio.charset.StandardCharsets
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** The small set of List feeds exposed in the Discover screen. */
+/** One network request and cache entry per file. Its subcharts are selected locally. */
 enum class ListRankingSource(
-    val cacheKey: String,
-    val files: List<ListDataFile>,
-    val limit: Int = 20,
+    val path: String,
+    val cacheKey: String = path.removeSuffix(".json").replace('/', '-'),
 ) {
-    UPCOMING("upcoming", listOf(ListDataFile.DOUBAN_UPCOMING)),
-    HOT_SHOWS("hot-shows", listOf(ListDataFile.GUDUO_HOT, ListDataFile.DOUBAN_HOT)),
-    HOT_ANIME("hot-anime", listOf(ListDataFile.BANGUMI_HOT)),
-}
-
-enum class ListDataFile(val path: String) {
     GUDUO_HOT("guduo-hot.json"),
     DOUBAN_HOT("douban-hot.json"),
-    DOUBAN_UPCOMING("douban-upcoming.json"),
-    BANGUMI_HOT("bangumi-hot.json"),
+    MGTV_HOT("mgtv-hot.json"),
+    THEATER("theater-data.json"),
+    QQ_TEASER("qq-teaser.json"),
+    BANGUMI_HOT("bangumi-hot.json", "hot-anime"),
+    ANIGAMER_HOT("anigamer-hot.json"),
+    FLIX_WORLD("flixpatrol/world.json"),
+    FLIX_US("flixpatrol/united-states.json"),
+    FLIX_TW("flixpatrol/taiwan.json"),
+    FLIX_HK("flixpatrol/hong-kong.json"),
+    FLIX_SG("flixpatrol/singapore.json"),
+    FLIX_KR("flixpatrol/south-korea.json"),
+    FLIX_JP("flixpatrol/japan.json"),
+    DOUBAN_UPCOMING("douban-upcoming.json", "upcoming"),
 }
+
+data class RankingSection(
+    val items: List<MediaItem>,
+    val group: String = "",
+    val label: String = "",
+)
+
+internal data class RankingResult(
+    val sections: List<RankingSection>,
+    val complete: Boolean = true,
+    val stale: Boolean = false,
+)
 
 /**
  * Reads the pre-matched TMDB entries published by MakkaPakka518/List.
@@ -46,63 +64,65 @@ class ListRankingRepository(
     private val filesDir: File,
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
 ) {
-    private val cacheFile = File(filesDir, "list-ranking-cache.json")
     private val cacheLock = Any()
-    private val cache = readCache()
+    private val cache = mutableMapOf<String, RankingListCacheEntry>()
 
-    internal suspend fun load(source: ListRankingSource, forceRefresh: Boolean = false): DoubanRankingResult =
-        withContext(Dispatchers.IO) {
-            if (!forceRefresh) cachedRankingList(source)?.let {
-                return@withContext DoubanRankingResult(it, complete = true)
-            }
+    internal suspend fun load(
+        source: ListRankingSource,
+        forceRefresh: Boolean = false,
+        fetch: (String) -> String = ::readUrl,
+    ): RankingResult = loadCached(source.cacheKey, forceRefresh) {
+        RankingResult(readItems(source, fetch))
+    }
 
-            val items = source.files
-                .mapNotNull { file ->
-                    try {
-                        readItems(file)
-                    } catch (cancellation: CancellationException) {
-                        throw cancellation
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-                .flatten()
-                .distinctBy { it.key }
-                .take(source.limit)
+    // Use the same daily, stale-on-error policy for the two existing TMDB-backed rankings.
+    internal suspend fun loadCached(
+        cacheKey: String,
+        forceRefresh: Boolean,
+        fetch: suspend () -> RankingResult,
+    ): RankingResult = withContext(Dispatchers.IO) {
+        val cached = cachedRankingList(cacheKey)
+        if (!forceRefresh && cached != null && !cached.stale) return@withContext cached
 
-            if (items.isNotEmpty()) {
-                saveRankingList(source, items)
-                return@withContext DoubanRankingResult(items, complete = true)
-            }
-
-            cachedRankingList(source, allowExpired = true)?.let {
-                return@withContext DoubanRankingResult(it, complete = true)
-            }
-            throw IOException("List 榜单暂时无法加载")
+        val result = try {
+            fetch()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            return@withContext cached?.copy(stale = true) ?: throw error
         }
-
-    internal suspend fun cachedRankingList(source: ListRankingSource): List<MediaItem>? =
-        withContext(Dispatchers.IO) { cachedRankingList(source, allowExpired = false) }
-
-    private fun cachedRankingList(source: ListRankingSource, allowExpired: Boolean): List<MediaItem>? =
-        synchronized(cacheLock) {
-            val entry = cache[source.cacheKey] ?: return@synchronized null
-            if (allowExpired || nowMillis() - entry.savedAt < CACHE_TTL_MILLIS) entry.items else null
+        currentCoroutineContext().ensureActive()
+        if (result.sections.none { it.items.isNotEmpty() }) {
+            return@withContext cached?.copy(stale = true) ?: throw IOException("榜单暂无可用内容")
         }
+        if (!result.complete) return@withContext cached?.copy(stale = true) ?: result
+        saveRankingList(cacheKey, result.sections)
+        result
+    }
 
-    private fun readItems(file: ListDataFile): List<MediaItem> {
+    internal suspend fun cachedRankingList(cacheKey: String): RankingResult? = withContext(Dispatchers.IO) {
+        val entry = synchronized(cacheLock) {
+            cache[cacheKey] ?: readCache(cacheKey)?.also { cache[cacheKey] = it }
+        } ?: return@withContext null
+        RankingResult(entry.sections, stale = nowMillis() - entry.savedAt !in 0L until CACHE_TTL_MILLIS)
+    }
+
+    private suspend fun readItems(source: ListRankingSource, fetch: (String) -> String): List<RankingSection> {
         var lastFailure: Exception? = null
         for (endpoint in DATA_ENDPOINTS) {
+            currentCoroutineContext().ensureActive()
             try {
-                val body = readUrl("$endpoint${file.path}")
-                return parseItems(file, JSONObject(body))
+                val body = fetch("$endpoint${source.path}")
+                val sections = parseItems(source, JSONObject(body))
+                if (sections.isNotEmpty()) return sections
+                lastFailure = IOException("榜单没有可识别的 TMDB 条目")
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
                 lastFailure = error
             }
         }
-        throw lastFailure ?: IOException("List 数据源不可用")
+        throw IOException("List 榜单暂时无法加载，请下拉刷新重试。", lastFailure)
     }
 
     private fun readUrl(url: String): String {
@@ -126,16 +146,76 @@ class ListRankingRepository(
         }
     }
 
-    private fun parseItems(file: ListDataFile, root: JSONObject): List<MediaItem> {
-        val rows = when (file) {
-            ListDataFile.GUDUO_HOT -> root.optJSONObject("categories")?.optJSONArray("剧集")
-            ListDataFile.DOUBAN_HOT -> root.optJSONArray("tv")
-            ListDataFile.DOUBAN_UPCOMING -> root.optJSONArray("items")
-            ListDataFile.BANGUMI_HOT -> root.optJSONArray("hot_anime")
-        } ?: throw IOException("List 返回了无法识别的榜单格式")
+    private fun parseItems(source: ListRankingSource, root: JSONObject): List<RankingSection> = buildList {
+        fun section(rows: List<JSONObject>, label: String = "", group: String = "") {
+            val items = rows.asSequence()
+                .mapNotNull { it.toMediaItem() }
+                .filter { source != ListRankingSource.DOUBAN_UPCOMING || it.kind == MediaKind.SHOW }
+                .distinctBy { it.key }
+                .take(20)
+                .toList()
+            if (items.isNotEmpty()) add(RankingSection(items, group, label))
+        }
 
-        return rows.jsonObjects().mapNotNull { it.toMediaItem() }
+        fun charts(parent: JSONObject?, labels: Map<String, String>, group: String = "") {
+            if (parent == null) return
+            for ((key, label) in labels) section(parent.optJSONArray(key).jsonObjects(), label, group)
+        }
+
+        when (source) {
+            ListRankingSource.GUDUO_HOT -> charts(
+                root.optJSONObject("categories"),
+                listOf("剧集", "综艺", "动漫", "电影").associateWith { it },
+            )
+            ListRankingSource.DOUBAN_HOT -> charts(
+                root,
+                mapOf(
+                    "tv" to "热门剧集", "tv_domestic" to "国产剧", "tv_american" to "欧美剧",
+                    "tv_japanese" to "日剧", "tv_korean" to "韩剧", "tv_animation" to "动漫",
+                    "tv_documentary" to "纪录片", "show_domestic" to "国内综艺", "show_foreign" to "国外综艺",
+                ),
+            )
+            ListRankingSource.MGTV_HOT -> charts(root, mapOf("tv" to "剧集", "show" to "综艺"))
+            ListRankingSource.THEATER -> {
+                for (name in root.keys()) {
+                    charts(root.optJSONObject(name), mapOf("aired" to "已开播", "upcoming" to "即将开播"), name)
+                }
+            }
+            ListRankingSource.QQ_TEASER -> charts(
+                root.optJSONObject("channels"),
+                mapOf("tv" to "剧集", "movie" to "电影", "variety" to "综艺", "anime" to "动漫"),
+            )
+            ListRankingSource.BANGUMI_HOT -> section(root.optJSONArray("hot_anime").jsonObjects())
+            ListRankingSource.ANIGAMER_HOT -> {
+                val lists = root.optJSONObject("lists")
+                section(lists?.optJSONObject("monthly").pages(), "月人气", "人气榜")
+                section(lists?.optJSONObject("yearly").pages(), "年份榜", "人气榜")
+                val filters = root.optJSONObject("filters")?.optJSONObject("monthly")
+                for ((key, group) in mapOf("tags" to "题材", "categories" to "类型", "targets" to "观众")) {
+                    val choices = filters?.optJSONObject(key) ?: continue
+                    for (name in choices.keys()) section(choices.optJSONObject(name).pages(), name, group)
+                }
+            }
+            ListRankingSource.DOUBAN_UPCOMING -> section(root.optJSONArray("items").jsonObjects())
+            else -> {
+                val platforms = root.optJSONObject("platforms") ?: return@buildList
+                for (slug in platforms.keys().asSequence().sortedBy { it != "netflix" }) {
+                    val platform = platforms.optJSONObject(slug) ?: continue
+                    val group = platform.firstText("name") ?: slug
+                    val rankings = platform.optJSONObject("charts") ?: continue
+                    for (key in rankings.keys().asSequence().sortedBy { it != "movies" }) {
+                        val rows = rankings.optJSONArray(key).jsonObjects().sortedBy { it.optInt("rank", Int.MAX_VALUE) }
+                        section(rows, FLIX_CHART_NAMES[key] ?: key, group)
+                    }
+                }
+            }
+        }
     }
+
+    // AniGamer stores pages as object properties ("1", "2", ...), not an ordered array.
+    private fun JSONObject?.pages(): List<JSONObject> = if (this == null) emptyList() else
+        keys().asSequence().mapNotNull { it.toIntOrNull() }.sorted()
+            .flatMap { optJSONArray(it.toString()).jsonObjects() }.toList()
 
     private fun JSONObject.toMediaItem(): MediaItem? {
         val id = firstInt("tmdbId", "id") ?: return null
@@ -145,7 +225,7 @@ class ListRankingRepository(
             "tv", "series", "show" -> MediaKind.SHOW
             else -> return null
         }
-        val title = firstText("title", "displayTitle") ?: return null
+        val title = firstText("tmdbTitle", "displayTitle", "title", "sourceTitle") ?: return null
         return MediaItem(
             key = tmdbMediaKey(id, kind),
             id = id,
@@ -154,11 +234,11 @@ class ListRankingRepository(
             originalTitle = firstText("originalTitle", "original_title").orEmpty(),
             posterUrl = tmdbImageUrl(firstText("posterPath", "poster_path"), "w500"),
             backdropUrl = tmdbImageUrl(firstText("backdropPath", "backdrop_path"), "w1280"),
-            summary = firstText("description", "overview").orEmpty(),
+            summary = firstText("description", "overview", "teaser").orEmpty(),
             status = firstText("episodeText", "status").orEmpty(),
-            firstAirDate = firstText("releaseDate", "firstAirDate", "first_air_date"),
+            firstAirDate = firstText("releaseDate", "firstAirDate", "first_air_date", "year"),
             rating = firstDouble("rating"),
-            genres = firstText("genreTitle", "genres")
+            genres = firstText("genreTitle", "genre", "genres")
                 ?.split(Regex("\\s*[/,·]\\s*"))
                 ?.map(String::trim)
                 ?.filter(String::isNotEmpty)
@@ -189,39 +269,38 @@ class ListRankingRepository(
         }
     }
 
-    private fun readCache(): MutableMap<String, RankingListCacheEntry> = runCatching {
-        if (!cacheFile.isFile) return@runCatching mutableMapOf<String, RankingListCacheEntry>()
-        val collections = JSONObject(cacheFile.readText()).optJSONObject("collections")
-            ?: return@runCatching mutableMapOf<String, RankingListCacheEntry>()
-        val itemListType = object : TypeToken<List<MediaItem>>() {}.type
-        buildMap<String, RankingListCacheEntry> {
-            val keys = collections.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                val raw = collections.optJSONObject(key) ?: continue
-                val savedAt = raw.optLong("savedAt", 0L)
-                val items = GSON.fromJson<List<MediaItem>>(raw.optString("items"), itemListType) ?: continue
-                if (savedAt > 0L && items.isNotEmpty()) put(key, RankingListCacheEntry(savedAt, items))
-            }
-        }.toMutableMap()
-    }.getOrDefault(mutableMapOf())
+    // Read only the selected JSON's cache. Each file can be refreshed or recovered independently.
+    private fun cacheFile(key: String) = File(filesDir, "list-ranking-cache/$key.json")
 
-    private fun saveRankingList(source: ListRankingSource, items: List<MediaItem>) {
+    private fun readCache(key: String): RankingListCacheEntry? = runCatching {
+        val file = cacheFile(key)
+        if (file.isFile) {
+            val entry = GSON.fromJson(file.readText(), RankingListCacheEntry::class.java)
+            return@runCatching entry.takeIf {
+                it.savedAt > 0 && it.sections.isNotEmpty() && it.sections.all { section -> section.items.isNotEmpty() }
+            }
+        }
+        // The previous beta used one file. Only these two lists still have the same meaning.
+        if (key != "upcoming" && key != "hot-anime") return@runCatching null
+        val legacy = File(filesDir, "list-ranking-cache.json")
+        if (!legacy.isFile) return@runCatching null
+        val raw = JSONObject(legacy.readText()).optJSONObject("collections")?.optJSONObject(key)
+            ?: return@runCatching null
+        val itemListType = object : TypeToken<List<MediaItem>>() {}.type
+        val items = GSON.fromJson<List<MediaItem>>(raw.optString("items"), itemListType)
+        RankingListCacheEntry(raw.optLong("savedAt"), listOf(RankingSection(items)))
+            .takeIf { it.savedAt > 0 && items.isNotEmpty() }
+    }.getOrNull()
+
+    private fun saveRankingList(key: String, sections: List<RankingSection>) {
         synchronized(cacheLock) {
-            cache[source.cacheKey] = RankingListCacheEntry(nowMillis(), items)
+            val entry = RankingListCacheEntry(nowMillis(), sections)
+            cache[key] = entry
             runCatching {
+                val cacheFile = cacheFile(key)
                 cacheFile.parentFile?.mkdirs()
-                val collections = JSONObject()
-                cache.forEach { (key, entry) ->
-                    collections.put(
-                        key,
-                        JSONObject()
-                            .put("savedAt", entry.savedAt)
-                            .put("items", GSON.toJson(entry.items)),
-                    )
-                }
                 val temporary = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
-                temporary.writeText(JSONObject().put("collections", collections).toString())
+                temporary.writeText(GSON.toJson(entry))
                 if (!temporary.renameTo(cacheFile)) {
                     cacheFile.writeText(temporary.readText())
                     temporary.delete()
@@ -230,11 +309,15 @@ class ListRankingRepository(
         }
     }
 
-    private data class RankingListCacheEntry(val savedAt: Long, val items: List<MediaItem>)
+    private data class RankingListCacheEntry(val savedAt: Long, val sections: List<RankingSection>)
 
     private companion object {
-        const val CACHE_TTL_MILLIS = 6L * 60 * 60 * 1_000
+        const val CACHE_TTL_MILLIS = 24L * 60 * 60 * 1_000
         const val USER_AGENT = "ZhuijuCalendar/0.1 (List ranking reader)"
+        val FLIX_CHART_NAMES = mapOf(
+            "movies" to "电影", "tv" to "剧集", "overall" to "综合", "kids_movies" to "儿童电影",
+            "kids_tv" to "儿童剧集", "amazon_channels" to "Amazon 频道",
+        )
         val GSON = Gson()
         val DATA_ENDPOINTS = listOf(
             "https://raw.githubusercontent.com/MakkaPakka518/List/main/data/",
