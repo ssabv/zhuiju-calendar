@@ -49,7 +49,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 
 enum class RankingCategory(val label: String) {
-    DOMESTIC("国内"), ANIME("番剧"), GLOBAL("全球"), UPCOMING("即将"),
+    DOMESTIC("国内热榜"), ANIME("热门番剧"), GLOBAL("全球热榜"), UPCOMING("近期上线"),
 }
 
 enum class DiscoverRanking(
@@ -72,23 +72,14 @@ enum class DiscoverRanking(
     KR(RankingCategory.GLOBAL, "韩国", ListRankingSource.FLIX_KR),
     JP(RankingCategory.GLOBAL, "日本", ListRankingSource.FLIX_JP),
     TRENDING(RankingCategory.GLOBAL, "正在流行"),
-    UPCOMING_MOVIES(RankingCategory.UPCOMING, "即将上映"),
-    UPCOMING_SHOWS(RankingCategory.UPCOMING, "即将开播", ListRankingSource.DOUBAN_UPCOMING),
+    UPCOMING_MOVIES(RankingCategory.UPCOMING, "待映电影"),
+    UPCOMING_SHOWS(RankingCategory.UPCOMING, "待播剧集", ListRankingSource.DOUBAN_UPCOMING),
     ;
 
     val cacheKey: String get() = when (this) {
         UPCOMING_MOVIES -> "movie_soon"
         TRENDING -> "tmdb-trending"
         else -> requireNotNull(listSource).cacheKey
-    }
-
-    val sourceNote: String get() = when {
-        this == TRENDING -> "TMDB 每周热门"
-        this == UPCOMING_MOVIES -> "豆瓣电影 · TMDB 匹配"
-        this == UPCOMING_SHOWS -> "List · 豆瓣待播剧集"
-        this == TEASER -> "List · 爱优腾芒哔看点"
-        category == RankingCategory.GLOBAL -> "List · FlixPatrol · $label"
-        else -> "List · $label"
     }
 }
 

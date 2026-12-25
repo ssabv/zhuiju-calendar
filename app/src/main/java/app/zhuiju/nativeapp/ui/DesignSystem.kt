@@ -475,7 +475,6 @@ internal fun MediaRow(
     progress: Float? = null,
     progressLabel: String? = null,
     subscribed: Boolean = false,
-    rank: Int? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -487,28 +486,6 @@ internal fun MediaRow(
         contentPadding = 13.dp,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            rank?.let { value ->
-                Column(
-                    Modifier.width(22.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        value.toString().padStart(2, '0'),
-                        color = if (value <= 3) Accent else Faint,
-                        fontSize = if (value <= 3) 14.sp else 11.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Box(
-                        Modifier
-                            .width(if (value <= 3) 14.dp else 8.dp)
-                            .height(2.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(if (value <= 3) Accent else PaperDeep),
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-            }
             Poster(item.posterUrl, item.title, Modifier.width(58.dp).height(87.dp), corner = 11.dp)
             Column(Modifier.weight(1f).padding(start = 13.dp, end = 8.dp), verticalArrangement = Arrangement.Center) {
                 Text(

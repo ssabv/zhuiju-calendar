@@ -18,7 +18,7 @@ class RankingLoadStateTest {
     @Test
     fun eachFeedHasItsOwnCacheAndAnEntryInDiscover() {
         val rankings = DiscoverRanking.entries
-        assertEquals(listOf("国内", "番剧", "全球", "即将"), RankingCategory.entries.map { it.label })
+        assertEquals(listOf("国内热榜", "热门番剧", "全球热榜", "近期上线"), RankingCategory.entries.map { it.label })
         assertEquals(ListRankingSource.entries.toSet(), rankings.mapNotNull { it.listSource }.toSet())
         assertEquals(rankings.size, rankings.distinctBy { it.cacheKey }.size)
         assertEquals("movie_soon", DiscoverRanking.UPCOMING_MOVIES.cacheKey)
