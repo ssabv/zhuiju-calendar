@@ -23,6 +23,7 @@ data class Episode(
     val dateConflict: Boolean = false,
     val tmdbId: Int? = null,
     val absoluteNumber: Int? = null,
+    val airTimeConfirmed: Boolean = false,
 ) {
     val label: String get() = episodeLabel(season, number, absoluteNumber)
 }
@@ -128,10 +129,12 @@ fun effectiveAirings(item: MediaItem, entry: Entry? = null): List<Airing> {
                 episode = episode.number,
                 date = date,
                 // Legacy TVDB entries combined dates and times before checking either source.
-                time = episode.airTime.takeUnless { item.timeSource == "tvdb" || episode.dateConflict },
+                time = episode.airTime.takeUnless {
+                    episode.dateConflict || (item.timeSource == "tvdb" && !episode.airTimeConfirmed)
+                },
                 name = episode.name,
                 runtimeMinutes = episode.runtimeMinutes ?: item.runtimeMinutes,
-                estimated = true,
+                estimated = !episode.airTimeConfirmed,
                 dateConflict = episode.dateConflict,
                 absoluteNumber = episode.absoluteNumber,
             )

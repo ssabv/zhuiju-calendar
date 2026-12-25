@@ -834,7 +834,7 @@ private fun DetailScreen(
                         }
                         Spacer(Modifier.height(6.dp))
                         Text("订阅并开启提醒后，排期自动同步到系统日历。", color = Muted, fontSize = 10.sp)
-                        if (next.time != null && entry.customSchedule == null && item.sourceTimeZone != null) {
+                        if (next.estimated && next.time != null && entry.customSchedule == null && item.sourceTimeZone != null) {
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 "TVDB 常规排期 · ${item.sourceTimeZone} · ${item.sourceAirTime.orEmpty()}",
@@ -1066,8 +1066,11 @@ private fun EpisodeProgressRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                listOfNotNull(episode.airDate, episode.runtimeMinutes?.let { "$it 分钟" })
-                    .joinToString(" · ").ifBlank { "尚未公布播出日期" },
+                listOfNotNull(
+                    episode.airDate,
+                    episode.airTime.takeIf { episode.airTimeConfirmed },
+                    episode.runtimeMinutes?.let { "$it 分钟" },
+                ).joinToString(" · ").ifBlank { "尚未公布播出日期" },
                 color = Muted,
                 fontSize = 11.sp,
             )

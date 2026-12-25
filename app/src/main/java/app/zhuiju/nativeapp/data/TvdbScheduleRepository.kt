@@ -3,10 +3,12 @@ package app.zhuiju.nativeapp.data
 import app.zhuiju.nativeapp.domain.Episode
 import app.zhuiju.nativeapp.domain.MediaItem
 import app.zhuiju.nativeapp.domain.MediaKind
+import app.zhuiju.nativeapp.domain.normalizeSpecialPremieres
 import app.zhuiju.nativeapp.domain.toLocalAiringTime
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.time.DayOfWeek
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -26,7 +28,8 @@ class TvdbScheduleRepository(
         val normalized = normalizeLuoEpisodes(item)
         val pinnedOrder = if (item.key == RE_ZERO_KEY) attempt { tmdb.loadSeasonOrder(normalized) } else null
         val base = pinnedOrder ?: normalized
-        val fallback = retainCachedSchedule(base, previous)
+        val deviceZone = ZoneId.systemDefault()
+        val fallback = normalizeSpecialPremieres(retainCachedSchedule(base, previous), deviceZone)
         val seriesId = LUO_XIAOHEI_TVDB_ID.takeIf { item.key == LUO_XIAOHEI_KEY } ?: item.externalTvdbId
         if (seriesId == null || base.seasons.all { it.episodes.isEmpty() }) return@withContext fallback
 
@@ -52,7 +55,13 @@ class TvdbScheduleRepository(
             tvdbNetworkCountry = series.optJSONObject("originalNetwork")?.optString("country").orEmpty(),
             tmdbNetworkCountry = item.networkCountry ?: "CN".takeIf { item.key == LUO_XIAOHEI_KEY },
         )
-        applyTvdbSchedule(ordered, episodes, airTime, zone, retainCachedSchedule(ordered, previous))
+        val days = series.optJSONObject("airsDays")
+        val regularDays = DayOfWeek.entries.filterTo(mutableSetOf()) { day ->
+            days?.optBoolean(day.name.lowercase(Locale.ROOT)) == true
+        }
+        applyTvdbSchedule(
+            ordered, episodes, airTime, zone, retainCachedSchedule(ordered, previous), deviceZone, regularDays,
+        )
     }
 
     private suspend fun loadEpisodes(seriesId: Int): Map<Pair<Int, Int>, Episode> {
@@ -124,6 +133,7 @@ internal fun applyTvdbSchedule(
     zone: String?,
     fallback: MediaItem = item,
     deviceZone: ZoneId = ZoneId.systemDefault(),
+    regularDays: Set<DayOfWeek> = emptySet(),
 ): MediaItem {
     val isLuo = item.key == LUO_XIAOHEI_KEY
     val verifiedGroup = item.seasons.any { season -> season.episodes.any { it.absoluteNumber != null } } &&
@@ -131,7 +141,7 @@ internal fun applyTvdbSchedule(
     val tvdbNumbersBySeason = episodes.values.groupBy({ it.season }, { it.number })
     val cachedEpisodes = fallback.seasons.flatMap { it.episodes }.associateBy { it.season to it.number }
     var usedCurrentEstimate = false
-    val mergedSeasons = item.seasons.map { season ->
+    val mergedSeasons = normalizeSpecialPremieres(item, deviceZone).seasons.map { season ->
         val sameNumbers = season.episodes.map { it.number }.toSet() == tvdbNumbersBySeason[season.number].orEmpty().toSet()
         season.copy(episodes = season.episodes.map episodeMap@ { episode ->
             val key = episode.season to episode.number
@@ -139,19 +149,23 @@ internal fun applyTvdbSchedule(
             val tvdb = tvdbKey?.let(episodes::get)?.takeIf { match ->
                 isLuo || sameNumbers || (episode.airDate != null && episode.airDate == match.airDate)
             }
+            if (episode.airTimeConfirmed) {
+                return@episodeMap episode.copy(runtimeMinutes = episode.runtimeMinutes ?: tvdb?.runtimeMinutes)
+            }
             if (tvdb?.airDate == null) {
                 val retained = cachedEpisodes[key] ?: episode
                 return@episodeMap retained.copy(runtimeMinutes = retained.runtimeMinutes ?: tvdb?.runtimeMinutes)
             }
             val merge = mergeTvdbEpisodeSchedule(
                 episode, tvdb.airDate, airTime, zone, deviceZone,
+                regularDays = regularDays,
                 preferTvdbDate = verifiedGroup || (isLuo && episode.season == 1 && episode.number in 41..46),
             )
             usedCurrentEstimate = usedCurrentEstimate || merge.airTime != null
             merge.copy(runtimeMinutes = episode.runtimeMinutes ?: tvdb.runtimeMinutes)
         })
     }
-    val hasEstimate = mergedSeasons.any { season -> season.episodes.any { it.airTime != null } }
+    val hasEstimate = mergedSeasons.any { season -> season.episodes.any { it.airTime != null && !it.airTimeConfirmed } }
     return item.copy(
         seasons = mergedSeasons,
         sourceAirTime = (if (usedCurrentEstimate) airTime else fallback.sourceAirTime).takeIf { hasEstimate },
@@ -179,6 +193,7 @@ internal fun retainCachedSchedule(item: MediaItem, previous: MediaItem?): MediaI
     val seasons = item.seasons.map { season ->
         season.copy(episodes = season.episodes.map episodeMap@ { episode ->
             val old = cachedEpisodes[season.number to episode.number] ?: return@episodeMap episode
+            if (old.airTimeConfirmed) return@episodeMap episode
             if (old.tmdbId != null && episode.tmdbId != null && old.tmdbId != episode.tmdbId) return@episodeMap episode
             val correctedOrder = episode.absoluteNumber != null ||
                 (item.key == LUO_XIAOHEI_KEY && season.number == 1 && episode.number in 41..46)
@@ -208,12 +223,15 @@ internal fun mergeTvdbEpisodeSchedule(
     sourceZone: String?,
     deviceZone: ZoneId = ZoneId.systemDefault(),
     preferTvdbDate: Boolean = false,
+    regularDays: Set<DayOfWeek> = emptySet(),
 ): Episode {
     val tmdbDate = episode.airDate?.let(::parseEpisodeDate)
     val tvdbDate = tvdbAirDate?.let(::parseEpisodeDate)
     val dateConflict = !preferTvdbDate && tmdbDate != null && tvdbDate != null && !tmdbDate.isEqual(tvdbDate)
     val selectedDate = if (preferTvdbDate) tvdbDate ?: tmdbDate else tmdbDate ?: tvdbDate
-    val local = if (!dateConflict && tvdbDate != null && regularAirTime != null && sourceZone != null) {
+    // The weekday belongs to the source network, before conversion to the device zone.
+    val regularSlot = regularDays.isEmpty() || tvdbDate?.dayOfWeek in regularDays
+    val local = if (regularSlot && !dateConflict && tvdbDate != null && regularAirTime != null && sourceZone != null) {
         toLocalAiringTime(tvdbDate.toString(), regularAirTime, sourceZone, deviceZone)
     } else {
         null

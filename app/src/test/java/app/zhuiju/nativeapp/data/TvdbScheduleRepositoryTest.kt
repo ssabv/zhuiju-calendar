@@ -4,10 +4,12 @@ import app.zhuiju.nativeapp.domain.Episode
 import app.zhuiju.nativeapp.domain.MediaItem
 import app.zhuiju.nativeapp.domain.MediaKind
 import app.zhuiju.nativeapp.domain.Season
+import app.zhuiju.nativeapp.domain.effectiveAirings
 import java.net.ServerSocket
-import kotlin.concurrent.thread
 import java.nio.charset.StandardCharsets
+import java.time.Instant
 import java.time.ZoneId
+import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -47,6 +49,58 @@ class TvdbScheduleRepositoryTest {
             requests.map { it.first },
         )
         assertTrue(requests.all { it.second == null })
+    }
+
+    @Test
+    fun relayUsesConfirmedPremiereAndOnlyEstimatesOnTheNetworksRegularDays() = withRelay(
+        responseFor = { path ->
+            when {
+                path.endsWith("/extended") -> 200 to """
+                    {"data":{"airsTime":"20:00","airsDays":{"sunday":true,"friday":false},
+                        "originalNetwork":{"country":"usa"}}}
+                """.trimIndent()
+                path.endsWith("/episodes/default?page=0") -> 200 to """
+                    {"data":{"episodes":[
+                        {"seasonNumber":1,"number":1,"aired":"2026-12-25","runtime":50},
+                        {"seasonNumber":1,"number":2,"aired":"2026-12-25","runtime":51},
+                        {"seasonNumber":1,"number":3,"aired":"2027-01-03","runtime":52}
+                    ]},"links":{"next":null}}
+                """.trimIndent()
+                else -> 404 to "{}"
+            }
+        },
+    ) { relayBase, _ ->
+        val episodes = listOf(
+            Episode(1, 1, airDate = "2026-12-25"),
+            Episode(1, 2, airDate = "2026-12-25"),
+            Episode(1, 3, airDate = "2027-01-03"),
+        )
+        val show = MediaItem(
+            key = "tmdb:tv:224377", id = 224377, kind = MediaKind.SHOW, title = "Harry Potter",
+            networkCountry = "US", externalTvdbId = 433637, seasons = listOf(Season(1, "Season 1", episodes)),
+        )
+        val repository = TvdbScheduleRepository(relayBase)
+        val refreshed = runBlocking { repository.enrich(show) }
+        val airings = effectiveAirings(refreshed)
+        assertEquals(listOf(50, 51, 52), airings.map { it.runtimeMinutes })
+        val premiere = Instant.parse("2026-12-25T08:00:00Z").atZone(ZoneId.systemDefault())
+        airings.take(2).forEach {
+            assertEquals(premiere.toLocalDate(), it.date)
+            assertEquals(premiere.toLocalTime().toString(), it.time)
+            assertFalse(it.estimated)
+        }
+        val sunday = Instant.parse("2027-01-04T01:00:00Z").atZone(ZoneId.systemDefault())
+        assertEquals(sunday.toLocalDate(), airings.last().date)
+        assertEquals(sunday.toLocalTime().toString(), airings.last().time)
+        assertTrue(airings.last().estimated)
+
+        val other = show.copy(key = "tmdb:tv:123", id = 123, externalTvdbId = 123, title = "Another series")
+        val otherAirings = effectiveAirings(runBlocking { repository.enrich(other) })
+        otherAirings.take(2).forEach {
+            assertEquals("2026-12-25", it.date.toString())
+            assertNull(it.time)
+        }
+        assertEquals(airings.last().time, otherAirings.last().time)
     }
 
     @Test
