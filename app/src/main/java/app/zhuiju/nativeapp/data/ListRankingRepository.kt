@@ -325,11 +325,10 @@ class ListRankingRepository(
         )
         val GSON = Gson()
         val DATA_ENDPOINTS = listOf(
-            "https://raw.githubusercontent.com/MakkaPakka518/List/main/data/",
-            "https://cdn.jsdelivr.net/gh/MakkaPakka518/List@main/data/",
-            "https://fastly.jsdelivr.net/gh/MakkaPakka518/List@main/data/",
-            "https://ghproxy.net/https://raw.githubusercontent.com/MakkaPakka518/List/main/data/",
+            "https://gh.dpik.top/https://raw.githubusercontent.com/MakkaPakka518/List/main/data/",
             "https://gh-proxy.com/https://raw.githubusercontent.com/MakkaPakka518/List/main/data/",
+            "https://hk.gh-proxy.com/https://raw.githubusercontent.com/MakkaPakka518/List/main/data/",
+            "https://edgeone.gh-proxy.com/https://raw.githubusercontent.com/MakkaPakka518/List/main/data/",
         )
     }
 }

@@ -116,12 +116,11 @@ class ListRankingRepositoryTest {
                 1 -> throw IOException("offline")
                 2 -> "<html>upstream error</html>"
                 3 -> """{"lists":{"monthly":{"1":[]}}}"""
-                4 -> """{"lists":{"monthly":{"1":[{"sourceTitle":"no id"}]}}}"""
                 else -> monthly
             }
         }
         assertEquals(
-            listOf("raw.githubusercontent.com", "cdn.jsdelivr.net", "fastly.jsdelivr.net", "ghproxy.net", "gh-proxy.com"),
+            listOf("gh.dpik.top", "gh-proxy.com", "hk.gh-proxy.com", "edgeone.gh-proxy.com"),
             hosts,
         )
         assertEquals("番剧", result.sections.single().items.single().title)
