@@ -35,7 +35,7 @@ enum class ListRankingSource(
 ) {
     DOUBAN_HOT("douban-hot.json"),
     ANIGAMER_HOT("anigamer-hot.json"),
-    ANILIST_UPCOMING("anilist-upcoming.json", "anilist-upcoming-v4"),
+    ANILIST_UPCOMING("anilist-upcoming.json", "anilist-upcoming-v5"),
     FLIX_WORLD("flixpatrol/world.json"),
     FLIX_US("flixpatrol/united-states.json"),
     FLIX_TW("flixpatrol/taiwan.json"),
