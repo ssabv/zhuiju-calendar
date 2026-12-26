@@ -35,7 +35,7 @@ enum class ListRankingSource(
 ) {
     DOUBAN_HOT("douban-hot.json"),
     ANIGAMER_HOT("anigamer-hot.json"),
-    ANILIST_UPCOMING("anilist-upcoming.json"),
+    ANILIST_UPCOMING("anilist-upcoming.json", "anilist-upcoming-v3"),
     FLIX_WORLD("flixpatrol/world.json"),
     FLIX_US("flixpatrol/united-states.json"),
     FLIX_TW("flixpatrol/taiwan.json"),
@@ -103,7 +103,10 @@ class ListRankingRepository(
                     when {
                         !item.posterUrl.isNullOrBlank() || details == null -> item
                         // TMDB lists the first broadcast of the whole series; AniList lists this season.
-                        source == ListRankingSource.ANILIST_UPCOMING -> details.copy(firstAirDate = item.firstAirDate)
+                        source == ListRankingSource.ANILIST_UPCOMING -> details.copy(
+                            firstAirDate = item.firstAirDate,
+                            seasonLabel = item.seasonLabel,
+                        )
                         else -> details
                     }
                 })
@@ -217,7 +220,14 @@ class ListRankingRepository(
     private fun parseItems(source: ListRankingSource, root: JSONObject): List<RankingSection> = buildList {
         fun section(rows: List<JSONObject>, label: String = "", group: String = "") {
             val items = rows.asSequence()
-                .mapNotNull { it.toMediaItem() }
+                .mapNotNull { row ->
+                    val item = row.toMediaItem() ?: return@mapNotNull null
+                    if (source == ListRankingSource.ANILIST_UPCOMING) {
+                        item.copy(seasonLabel = row.firstText("title", "sourceTitle")?.let(::chineseSeasonLabel))
+                    } else {
+                        item
+                    }
+                }
                 .filter { source != ListRankingSource.DOUBAN_UPCOMING || it.kind == MediaKind.SHOW }
                 .distinctBy { it.key }
                 .toList()
@@ -298,6 +308,42 @@ class ListRankingRepository(
         )
     }
 
+    private fun chineseSeasonLabel(sourceTitle: String): String? {
+        val season = sourceTitle.extractSeasonNumber() ?: return null
+        return "第" + chineseNumber(season) + "季"
+    }
+
+    private fun String.extractSeasonNumber(): Int? {
+        val match = SEASON_MARKER.find(this) ?: return null
+        val arabic = match.groups[1]?.value ?: match.groups[2]?.value
+        if (arabic != null) return arabic.toIntOrNull()?.takeIf { it > 0 }
+        return match.groups[3]?.value?.let(::parseChineseNumber)?.takeIf { it > 0 }
+    }
+
+    private fun parseChineseNumber(value: String): Int? {
+        if (value.all { it.isDigit() }) return value.toIntOrNull()
+        val digits = mapOf(
+            '零' to 0, '〇' to 0, '一' to 1, '二' to 2, '三' to 3, '四' to 4, '五' to 5,
+            '六' to 6, '七' to 7, '八' to 8, '九' to 9,
+        )
+        val ten = value.indexOf('十')
+        if (ten < 0) return value.singleOrNull()?.let(digits::get)
+        val tens = if (ten == 0) 1 else digits[value[ten - 1]] ?: return null
+        val ones = value.drop(ten + 1).singleOrNull()?.let(digits::get) ?: 0
+        return tens * 10 + ones
+    }
+
+    private fun chineseNumber(value: Int): String {
+        val digits = "零一二三四五六七八九"
+        return when {
+            value < 10 -> digits[value].toString()
+            value == 10 -> "十"
+            value < 20 -> "十${digits[value % 10]}"
+            value % 10 == 0 -> "${digits[value / 10]}十"
+            else -> "${digits[value / 10]}十${digits[value % 10]}"
+        }
+    }
+
     private fun JSONObject.firstText(vararg names: String): String? = names
         .asSequence()
         .map { optString(it).trim() }
@@ -346,6 +392,7 @@ class ListRankingRepository(
                     firstAirDate = if (keepFeedDate) item.firstAirDate else item.firstAirDate ?: cached.firstAirDate,
                     rating = item.rating ?: cached.rating,
                     genres = item.genres.ifEmpty { cached.genres },
+                    seasonLabel = item.seasonLabel ?: cached.seasonLabel,
                 )
             })
         }
@@ -402,6 +449,10 @@ class ListRankingRepository(
     )
 
     private companion object {
+        val SEASON_MARKER = Regex(
+            "(?:\\b(?:season|s)\\s*(\\d{1,2})\\b|\\b(\\d{1,2})(?:st|nd|rd|th)\\s+season\\b|第\\s*([一二三四五六七八九十百零〇\\d]+)\\s*[季期])",
+            RegexOption.IGNORE_CASE,
+        )
         const val CACHE_TTL_MILLIS = 24L * 60 * 60 * 1_000
         const val USER_AGENT = "ZhuijuCalendar/0.1 (List ranking reader)"
         val http = OkHttpClient.Builder()

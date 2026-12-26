@@ -51,6 +51,7 @@ data class MediaItem(
     val sourceTimeZone: String? = null,
     val timeSource: String = "tmdb-estimated",
     val networkCountry: String? = null,
+    val seasonLabel: String? = null,
 )
 
 data class CustomSchedule(

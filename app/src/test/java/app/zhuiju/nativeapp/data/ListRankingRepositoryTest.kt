@@ -63,6 +63,21 @@ class ListRankingRepositoryTest {
     }
 
     @Test
+    fun anilistUpcomingKeepsTmdbTitleAndStoresChineseSeasonNumber() = runBlocking {
+        val source = ListRankingSource.ANILIST_UPCOMING
+        val repository = ListRankingRepository(directory.root, enrich = { items ->
+            items.map { it.copy(title = "Frieren: Beyond Journey's End", posterUrl = "https://poster.test/frieren.jpg") }
+        })
+        val chart = repository.load(source) {
+            """{"items":[{"tmdbId":209867,"mediaType":"tv","title":"Sousou no Frieren 3rd Season"}]}"""
+        }.sections.single()
+
+        val enriched = requireNotNull(repository.enrichSection(source, chart)).single().items.single()
+        assertEquals("Frieren: Beyond Journey's End", enriched.title)
+        assertEquals("第三季", enriched.seasonLabel)
+    }
+
+    @Test
     fun doubanPreservesSubchartsAndDeduplicatesWithinEachChart() = runBlocking {
         val result = ListRankingRepository(directory.root).load(ListRankingSource.DOUBAN_HOT) { url ->
             assertTrue(url.endsWith("/data/douban-hot.json"))

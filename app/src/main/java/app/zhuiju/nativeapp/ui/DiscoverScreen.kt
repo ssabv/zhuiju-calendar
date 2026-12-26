@@ -490,6 +490,19 @@ private fun RankingPoster(item: MediaItem, rank: Int?, height: Dp, onOpen: () ->
     ) {
         Box(Modifier.fillMaxWidth().height(height).clip(shape)) {
             Poster(item.posterUrl, item.title, Modifier.matchParentSize().clearAndSetSemantics {}, corner = 0.dp)
+            item.seasonLabel?.let { label ->
+                Text(
+                    label,
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .background(Ink.copy(alpha = .9f), RoundedCornerShape(topStart = 8.dp))
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+            }
             if (rank != null) {
                 Text(
                     rank.toString().padStart(2, '0'),
