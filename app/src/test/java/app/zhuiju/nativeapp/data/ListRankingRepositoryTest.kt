@@ -52,6 +52,29 @@ class ListRankingRepositoryTest {
     }
 
     @Test
+    fun adultItemsAreRemovedOnlyFromAniListUpcoming() = runBlocking {
+        val adult = "tmdb:tv:202"
+        val repository = ListRankingRepository(directory.root, adultKeys = { items ->
+            items.filter { it.key == adult }.mapTo(mutableSetOf()) { it.key }
+        })
+        val feed = """{"items":[
+            {"tmdbId":201,"mediaType":"tv","title":"保留"},
+            {"tmdbId":202,"mediaType":"tv","title":"成人内容"}
+        ]}"""
+
+        val upcoming = repository.load(ListRankingSource.ANILIST_UPCOMING) { feed }
+        val other = repository.load(ListRankingSource.ANIGAMER_HOT) {
+            """{"lists":{"monthly":{"1":[
+                {"tmdbId":201,"mediaType":"tv","title":"保留"},
+                {"tmdbId":202,"mediaType":"tv","title":"成人内容"}
+            ]}}}"""
+        }
+
+        assertEquals(listOf("tmdb:tv:201"), upcoming.sections.single().items.map { it.key })
+        assertEquals(listOf("tmdb:tv:201", adult), other.sections.single().items.map { it.key })
+    }
+
+    @Test
     fun anilistUpcomingAcceptsAnEmptyPublishedFeedInsteadOfKeepingOldEntries() = runBlocking {
         val source = ListRankingSource.ANILIST_UPCOMING
         val repository = ListRankingRepository(directory.root)
@@ -75,6 +98,18 @@ class ListRankingRepositoryTest {
         val enriched = requireNotNull(repository.enrichSection(source, chart)).single().items.single()
         assertEquals("Frieren: Beyond Journey's End", enriched.title)
         assertEquals("第三季", enriched.seasonLabel)
+    }
+
+    @Test
+    fun anilistUpcomingReadsEnglishSeasonNumberFromDescription() = runBlocking {
+        val chart = ListRankingRepository(directory.root).load(ListRankingSource.ANILIST_UPCOMING) {
+            """{"items":[
+                {"tmdbId":95479,"mediaType":"tv","title":"Jujutsu Kaisen: Shimetsu Kaiyuu - Kouhen",
+                 "description":"The fourth season of Jujutsu Kaisen."}
+            ]}"""
+        }.sections.single()
+
+        assertEquals("第四季", chart.items.single().seasonLabel)
     }
 
     @Test

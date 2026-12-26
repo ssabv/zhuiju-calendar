@@ -189,7 +189,11 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
     private val calendarSyncMutex = Mutex()
     private val snapshotSaveMutex = Mutex()
     private val tmdb = TmdbRepository()
-    private val listRankings = ListRankingRepository(application.filesDir, enrich = tmdb::enrichMissingPosters)
+    private val listRankings = ListRankingRepository(
+        application.filesDir,
+        enrich = tmdb::enrichMissingPosters,
+        adultKeys = tmdb::adultMediaKeys,
+    )
     private val doubanRankings by lazy { DoubanRankingRepository(application.filesDir, tmdb) }
     private val tvdb = TvdbScheduleRepository(tmdb = tmdb)
     private val mutableState = MutableStateFlow(ZhuijuUiState())

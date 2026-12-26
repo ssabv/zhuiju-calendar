@@ -139,6 +139,22 @@ open class TmdbRepository(
         return items.map { enriched[it.key] ?: it }
     }
 
+    internal suspend fun adultMediaKeys(items: List<MediaItem>): Set<String> = coroutineScope {
+        items.distinctBy { it.key }.map { item ->
+            async {
+                try {
+                    val path = if (item.kind == MediaKind.MOVIE) "/movie/${item.id}" else "/tv/${item.id}"
+                    val raw = getJson(path, mapOf("language" to "zh-CN"))
+                    item.key.takeIf { raw.optBoolean("adult", false) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }.awaitAll().filterNotNull().toSet()
+    }
+
     suspend fun detail(item: MediaItem): MediaItem = withContext(Dispatchers.IO) {
         val path = if (item.kind == MediaKind.MOVIE) "/movie/${item.id}" else "/tv/${item.id}"
         val raw = getJson(path, mapOf("language" to "zh-CN", "append_to_response" to "external_ids"))

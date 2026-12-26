@@ -69,6 +69,7 @@ internal data class RankingResult(
 class ListRankingRepository(
     private val filesDir: File,
     private val enrich: suspend (List<MediaItem>) -> List<MediaItem> = { it },
+    private val adultKeys: suspend (List<MediaItem>) -> Set<String> = { emptySet() },
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
 ) {
     private val cacheLock = Any()
@@ -144,18 +145,41 @@ class ListRankingRepository(
         val merged = result.copy(
             sections = reuseCachedMetadata(result.sections, cached?.sections.orEmpty(), keepFeedDate = isAniList),
         )
-        saveRankingList(cacheKey, RankingListCacheEntry(nowMillis(), merged.sections, merged.nextPage, full = true))
-        merged
+        val entry = RankingListCacheEntry(nowMillis(), merged.sections, merged.nextPage, full = true)
+        val filtered = filterAdultItems(cacheKey, entry)
+        saveRankingList(cacheKey, filtered)
+        RankingResult(filtered.sections, complete = merged.complete, stale = merged.stale, nextPage = filtered.nextPage)
     }
 
     internal suspend fun cachedRankingList(cacheKey: String): RankingResult? = withContext(Dispatchers.IO) {
         val entry = synchronized(cacheLock) {
             cache[cacheKey] ?: readCache(cacheKey)?.also { cache[cacheKey] = it }
         } ?: return@withContext null
+        val filtered = filterAdultItems(cacheKey, entry)
+        if (filtered !== entry) saveRankingList(cacheKey, filtered, expected = entry)
         RankingResult(
-            entry.sections,
-            stale = !entry.full || nowMillis() - entry.savedAt !in 0L until CACHE_TTL_MILLIS,
-            nextPage = entry.nextPage,
+            filtered.sections,
+            stale = !filtered.full || nowMillis() - filtered.savedAt !in 0L until CACHE_TTL_MILLIS,
+            nextPage = filtered.nextPage,
+        )
+    }
+
+    private suspend fun filterAdultItems(cacheKey: String, entry: RankingListCacheEntry): RankingListCacheEntry {
+        if (cacheKey != ListRankingSource.ANILIST_UPCOMING.cacheKey) return entry
+        val items = entry.sections.flatMap { it.items }
+        if (items.isEmpty()) return entry
+        val adults = try {
+            adultKeys(items)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptySet()
+        }
+        if (adults.isEmpty()) return entry
+        return entry.copy(
+            sections = entry.sections.map { section ->
+                section.copy(items = section.items.filterNot { it.key in adults })
+            },
         )
     }
 
@@ -223,7 +247,11 @@ class ListRankingRepository(
                 .mapNotNull { row ->
                     val item = row.toMediaItem() ?: return@mapNotNull null
                     if (source == ListRankingSource.ANILIST_UPCOMING) {
-                        item.copy(seasonLabel = row.firstText("title", "sourceTitle")?.let(::chineseSeasonLabel))
+                        val seasonSource = listOfNotNull(
+                            row.firstText("title", "sourceTitle"),
+                            row.firstText("description", "subtitle", "overview"),
+                        ).joinToString(" ")
+                        item.copy(seasonLabel = seasonSource.takeIf(String::isNotBlank)?.let(::chineseSeasonLabel))
                     } else {
                         item
                     }
@@ -317,8 +345,15 @@ class ListRankingRepository(
         val match = SEASON_MARKER.find(this) ?: return null
         val arabic = match.groups[1]?.value ?: match.groups[2]?.value
         if (arabic != null) return arabic.toIntOrNull()?.takeIf { it > 0 }
-        return match.groups[3]?.value?.let(::parseChineseNumber)?.takeIf { it > 0 }
+        val ordinal = match.groups[3]?.value ?: match.groups[4]?.value
+        if (ordinal != null) return englishSeasonNumber(ordinal)
+        return match.groups[5]?.value?.let(::parseChineseNumber)?.takeIf { it > 0 }
     }
+
+    private fun englishSeasonNumber(value: String): Int? = mapOf(
+        "first" to 1, "second" to 2, "third" to 3, "fourth" to 4, "fifth" to 5,
+        "sixth" to 6, "seventh" to 7, "eighth" to 8, "ninth" to 9, "tenth" to 10,
+    )[value.lowercase(Locale.ROOT)]
 
     private fun parseChineseNumber(value: String): Int? {
         if (value.all { it.isDigit() }) return value.toIntOrNull()
@@ -450,7 +485,7 @@ class ListRankingRepository(
 
     private companion object {
         val SEASON_MARKER = Regex(
-            "(?:\\b(?:season|s)\\s*(\\d{1,2})\\b|\\b(\\d{1,2})(?:st|nd|rd|th)\\s+season\\b|第\\s*([一二三四五六七八九十百零〇\\d]+)\\s*[季期])",
+            "(?:\\b(?:season|s)\\s*(\\d{1,2})\\b|\\b(\\d{1,2})(?:st|nd|rd|th)\\s+season\\b|\\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\\s+season\\b|\\bseason\\s+(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\\b|第\\s*([一二三四五六七八九十百零〇\\d]+)\\s*[季期])",
             RegexOption.IGNORE_CASE,
         )
         const val CACHE_TTL_MILLIS = 24L * 60 * 60 * 1_000
