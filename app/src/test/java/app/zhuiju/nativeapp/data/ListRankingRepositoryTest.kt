@@ -36,7 +36,7 @@ class ListRankingRepositoryTest {
         val chart = repository.load(source) { url ->
             assertTrue(url.endsWith("/ssabv/zhuiju-anilist-rankings/main/data/anilist-upcoming.json"))
             """{"items":[
-                {"rank":1,"anilistId":101,"tmdbId":201,"mediaType":"tv","title":"待播番剧","firstAirDate":"2027-01-01"},
+                {"rank":1,"anilistId":101,"tmdbId":201,"mediaType":"tv","title":"待播番剧","hasChineseTitle":true,"firstAirDate":"2027-01-01"},
                 {"rank":2,"anilistId":102,"tmdbId":202,"mediaType":"movie","title":"番剧电影"},
                 {"id":103,"mediaType":"tv","title":"未匹配"}
             ]}"""
