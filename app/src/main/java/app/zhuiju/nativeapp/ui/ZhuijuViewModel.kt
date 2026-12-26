@@ -470,7 +470,13 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
         detailJob = viewModelScope.launch {
             runCatchingCancellable { tmdb.detail(item) }
                 .onSuccess { detail ->
-                    val enriched = tvdb.enrich(detail.copy(seasonLabel = item.seasonLabel), old)
+                    val enriched = tvdb.enrich(
+                        detail.copy(
+                            seasonLabel = item.seasonLabel,
+                            upcomingSeasonLabel = item.upcomingSeasonLabel,
+                        ),
+                        old,
+                    )
                     saveItem(enriched)
                     mutableState.update { current ->
                         current.copy(selectedItem = enriched, loadingDetail = false, detailError = null)

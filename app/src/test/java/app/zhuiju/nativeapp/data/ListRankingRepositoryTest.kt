@@ -92,12 +92,13 @@ class ListRankingRepositoryTest {
             items.map { it.copy(title = "Frieren: Beyond Journey's End", posterUrl = "https://poster.test/frieren.jpg") }
         })
         val chart = repository.load(source) {
-            """{"items":[{"tmdbId":209867,"mediaType":"tv","title":"Sousou no Frieren 3rd Season"}]}"""
+            """{"items":[{"tmdbId":209867,"mediaType":"tv","title":"Sousou no Frieren 3rd Season","season":"fall","seasonYear":2027}]}"""
         }.sections.single()
 
         val enriched = requireNotNull(repository.enrichSection(source, chart)).single().items.single()
         assertEquals("Frieren: Beyond Journey's End", enriched.title)
         assertEquals("第三季", enriched.seasonLabel)
+        assertEquals("2027秋", enriched.upcomingSeasonLabel)
     }
 
     @Test

@@ -40,7 +40,6 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -125,6 +124,7 @@ internal fun DiscoverScreen(
     val rankingError = state.rankingErrors[ranking]
     val refreshing = if (searching) state.loadingSearch else ranking in state.loadingRankings
     val showingAnime = !searching && ranking == DiscoverRanking.UPCOMING_ANIME
+    val rankingEntries = if (searching) emptyList() else buildRankingGridEntries(results, showingAnime)
     val loadMoreRanking by rememberUpdatedState(onLoadMoreRanking)
     val visiblePosters by rememberUpdatedState(onVisiblePosters)
     val hasMore = !searching && ranking in state.rankingsWithMore
@@ -212,8 +212,18 @@ internal fun DiscoverScreen(
                         )
                     }
                 } else {
-                    itemsIndexed(results, key = { _, item -> item.key }) { index, item ->
-                        RankingPoster(item, if (showingAnime) null else index + 1, posterHeight) { onOpen(item) }
+                    items(
+                        rankingEntries,
+                        key = { it.key },
+                        span = { if (it.item == null) GridItemSpan(maxLineSpan) else GridItemSpan(1) },
+                    ) { entry ->
+                        if (entry.seasonLabel != null) {
+                            UpcomingSeasonHeader(entry.seasonLabel)
+                        } else {
+                            entry.item?.let { item ->
+                                RankingPoster(item, entry.rank, posterHeight) { onOpen(item) }
+                            }
+                        }
                     }
                 }
                 if (hasMore) {
@@ -247,6 +257,40 @@ internal fun DiscoverScreen(
                 }
             }
         }
+    }
+}
+
+private data class RankingGridEntry(
+    val key: String,
+    val item: MediaItem? = null,
+    val rank: Int? = null,
+    val seasonLabel: String? = null,
+)
+
+private fun buildRankingGridEntries(results: List<MediaItem>, showingAnime: Boolean): List<RankingGridEntry> = buildList {
+    var previousSeason: String? = null
+    results.forEachIndexed { index, item ->
+        if (showingAnime) {
+            val season = item.upcomingSeasonLabel
+            if (!season.isNullOrBlank() && season != previousSeason) {
+                add(RankingGridEntry("upcoming-season-$season-$index", seasonLabel = season))
+                previousSeason = season
+            }
+        }
+        add(RankingGridEntry(item.key, item, if (showingAnime) null else index + 1))
+    }
+}
+
+@Composable
+private fun UpcomingSeasonHeader(label: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(4.dp, 17.dp).background(Accent, RoundedCornerShape(2.dp)))
+        Text(label, color = Ink, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold)
+        Box(Modifier.weight(1f).height(1.dp).background(Hairline))
     }
 }
 

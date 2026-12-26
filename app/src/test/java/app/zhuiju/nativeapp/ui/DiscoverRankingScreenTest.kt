@@ -156,6 +156,32 @@ class DiscoverRankingScreenTest {
     }
 
     @Test
+    fun upcomingAnimeShowsSeasonHeadersInOneScrollableList() {
+        val ranking = DiscoverRanking.UPCOMING_ANIME
+        val items = listOf(
+            MediaItem("tmdb:tv:1", 1, MediaKind.SHOW, "秋番 1", upcomingSeasonLabel = "2026秋"),
+            MediaItem("tmdb:tv:2", 2, MediaKind.SHOW, "秋番 2", upcomingSeasonLabel = "2026秋"),
+            MediaItem("tmdb:tv:3", 3, MediaKind.SHOW, "冬番 1", upcomingSeasonLabel = "2027冬"),
+        )
+        val state = ZhuijuUiState(
+            selectedRanking = ranking,
+            selectedSections = mapOf(ranking to RankingSection(items)),
+            rankingVisibleCounts = mapOf(ranking to items.size),
+        )
+
+        compose.setContent {
+            ZhuijuTheme {
+                DiscoverScreen(state, onSearch = {}, onRefresh = {}, onOpen = {})
+            }
+        }
+
+        compose.onNodeWithText("2026秋").assertIsDisplayed()
+        compose.onNodeWithText("待播番剧").assertIsSelected()
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(3)
+        compose.onNodeWithText("2027冬").assertIsDisplayed()
+    }
+
+    @Test
     fun categoryRegionPlatformAndChartSwitchingOnlyRequestsTheSelectedFeeds() {
         val movie = MediaItem("tmdb:movie:1", 1, MediaKind.MOVIE, "影片甲")
         val show = MediaItem("tmdb:tv:1", 1, MediaKind.SHOW, "剧集乙")

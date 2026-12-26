@@ -35,7 +35,7 @@ enum class ListRankingSource(
 ) {
     DOUBAN_HOT("douban-hot.json"),
     ANIGAMER_HOT("anigamer-hot.json"),
-    ANILIST_UPCOMING("anilist-upcoming.json", "anilist-upcoming-v5"),
+    ANILIST_UPCOMING("anilist-upcoming.json", "anilist-upcoming-v6"),
     FLIX_WORLD("flixpatrol/world.json"),
     FLIX_US("flixpatrol/united-states.json"),
     FLIX_TW("flixpatrol/taiwan.json"),
@@ -107,6 +107,7 @@ class ListRankingRepository(
                         source == ListRankingSource.ANILIST_UPCOMING -> details.copy(
                             firstAirDate = item.firstAirDate,
                             seasonLabel = item.seasonLabel,
+                            upcomingSeasonLabel = item.upcomingSeasonLabel,
                         )
                         else -> details
                     }
@@ -251,7 +252,10 @@ class ListRankingRepository(
                             row.firstText("title", "sourceTitle"),
                             row.firstText("description", "subtitle", "overview"),
                         ).joinToString(" ")
-                        item.copy(seasonLabel = seasonSource.takeIf(String::isNotBlank)?.let(::chineseSeasonLabel))
+                        item.copy(
+                            seasonLabel = seasonSource.takeIf(String::isNotBlank)?.let(::chineseSeasonLabel),
+                            upcomingSeasonLabel = upcomingSeasonLabel(row),
+                        )
                     } else {
                         item
                     }
@@ -341,6 +345,19 @@ class ListRankingRepository(
         return "第" + chineseNumber(season) + "季"
     }
 
+    private fun upcomingSeasonLabel(row: JSONObject): String? {
+        val year = row.firstInt("seasonYear") ?: return null
+        val season = row.firstText("season")?.lowercase(Locale.ROOT) ?: return null
+        val label = when (season) {
+            "spring" -> "春"
+            "summer" -> "夏"
+            "fall", "autumn" -> "秋"
+            "winter" -> "冬"
+            else -> return null
+        }
+        return "$year$label"
+    }
+
     private fun String.extractSeasonNumber(): Int? {
         val match = SEASON_MARKER.find(this) ?: return null
         val arabic = match.groups[1]?.value ?: match.groups[2]?.value
@@ -428,6 +445,7 @@ class ListRankingRepository(
                     rating = item.rating ?: cached.rating,
                     genres = item.genres.ifEmpty { cached.genres },
                     seasonLabel = item.seasonLabel ?: cached.seasonLabel,
+                    upcomingSeasonLabel = item.upcomingSeasonLabel ?: cached.upcomingSeasonLabel,
                 )
             })
         }
