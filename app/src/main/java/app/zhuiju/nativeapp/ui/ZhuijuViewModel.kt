@@ -192,7 +192,6 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
     private val listRankings = ListRankingRepository(
         application.filesDir,
         enrich = tmdb::enrichMissingPosters,
-        adultKeys = tmdb::adultMediaKeys,
     )
     private val doubanRankings by lazy { DoubanRankingRepository(application.filesDir, tmdb) }
     private val tvdb = TvdbScheduleRepository(tmdb = tmdb)

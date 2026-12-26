@@ -34,7 +34,7 @@ class ListRankingRepositoryTest {
             items.map { it.copy(title = "TMDB 标题", posterUrl = "https://poster.test/tv.jpg", firstAirDate = "2022-01-01") }
         })
         val chart = repository.load(source) { url ->
-            assertTrue(url.endsWith("/ssabv/zhuiju-anilist-rankings/main/data/anilist-upcoming.json"))
+            assertTrue(url.endsWith("/ssabv/zhuiju-anilist-rankings/main/data/anilist-upcoming-safe.json"))
             """{"items":[
                 {"rank":1,"anilistId":101,"tmdbId":201,"mediaType":"tv","title":"待播番剧","hasChineseTitle":true,"firstAirDate":"2027-01-01"},
                 {"rank":2,"anilistId":102,"tmdbId":202,"mediaType":"movie","title":"番剧电影"},
@@ -52,26 +52,14 @@ class ListRankingRepositoryTest {
     }
 
     @Test
-    fun adultItemsAreRemovedOnlyFromAniListUpcoming() = runBlocking {
-        val adult = "tmdb:tv:202"
-        val repository = ListRankingRepository(directory.root, adultKeys = { items ->
-            items.filter { it.key == adult }.mapTo(mutableSetOf()) { it.key }
-        })
+    fun safeAniListFeedUsesThePublishedItemsWithoutLocalAdultFiltering() = runBlocking {
+        val repository = ListRankingRepository(directory.root)
         val feed = """{"items":[
-            {"tmdbId":201,"mediaType":"tv","title":"保留"},
-            {"tmdbId":202,"mediaType":"tv","title":"成人内容"}
+            {"tmdbId":201,"mediaType":"tv","title":"已由工作流过滤"}
         ]}"""
 
         val upcoming = repository.load(ListRankingSource.ANILIST_UPCOMING) { feed }
-        val other = repository.load(ListRankingSource.ANIGAMER_HOT) {
-            """{"lists":{"monthly":{"1":[
-                {"tmdbId":201,"mediaType":"tv","title":"保留"},
-                {"tmdbId":202,"mediaType":"tv","title":"成人内容"}
-            ]}}}"""
-        }
-
         assertEquals(listOf("tmdb:tv:201"), upcoming.sections.single().items.map { it.key })
-        assertEquals(listOf("tmdb:tv:201", adult), other.sections.single().items.map { it.key })
     }
 
     @Test

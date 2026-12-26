@@ -35,7 +35,7 @@ enum class ListRankingSource(
 ) {
     DOUBAN_HOT("douban-hot.json"),
     ANIGAMER_HOT("anigamer-hot.json"),
-    ANILIST_UPCOMING("anilist-upcoming.json", "anilist-upcoming-v6"),
+    ANILIST_UPCOMING("anilist-upcoming-safe.json", "anilist-upcoming-safe-v1"),
     FLIX_WORLD("flixpatrol/world.json"),
     FLIX_US("flixpatrol/united-states.json"),
     FLIX_TW("flixpatrol/taiwan.json"),
@@ -69,7 +69,6 @@ internal data class RankingResult(
 class ListRankingRepository(
     private val filesDir: File,
     private val enrich: suspend (List<MediaItem>) -> List<MediaItem> = { it },
-    private val adultKeys: suspend (List<MediaItem>) -> Set<String> = { emptySet() },
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
 ) {
     private val cacheLock = Any()
@@ -135,8 +134,8 @@ class ListRankingRepository(
             return@withContext cached?.copy(stale = true) ?: throw error
         }
         currentCoroutineContext().ensureActive()
-        val isAniList = cacheKey == ListRankingSource.ANILIST_UPCOMING.cacheKey
-        if (result.sections.isEmpty() || (!isAniList && result.sections.none { it.items.isNotEmpty() })) {
+        val isSafeAniList = cacheKey == ListRankingSource.ANILIST_UPCOMING.cacheKey
+        if (result.sections.isEmpty() || (!isSafeAniList && result.sections.none { it.items.isNotEmpty() })) {
             return@withContext cached?.copy(stale = true) ?: throw IOException("榜单暂无可用内容")
         }
         if (!result.complete) return@withContext cached?.copy(stale = true) ?: result
@@ -144,43 +143,25 @@ class ListRankingRepository(
         // metadata already filled from TMDB so a manual refresh does not trigger the same
         // poster/detail lookup again.
         val merged = result.copy(
-            sections = reuseCachedMetadata(result.sections, cached?.sections.orEmpty(), keepFeedDate = isAniList),
+            sections = reuseCachedMetadata(
+                result.sections,
+                cached?.sections.orEmpty(),
+                keepFeedDate = cacheKey == ListRankingSource.ANILIST_UPCOMING.cacheKey,
+            ),
         )
         val entry = RankingListCacheEntry(nowMillis(), merged.sections, merged.nextPage, full = true)
-        val filtered = filterAdultItems(cacheKey, entry)
-        saveRankingList(cacheKey, filtered)
-        RankingResult(filtered.sections, complete = merged.complete, stale = merged.stale, nextPage = filtered.nextPage)
+        saveRankingList(cacheKey, entry)
+        RankingResult(entry.sections, complete = merged.complete, stale = merged.stale, nextPage = entry.nextPage)
     }
 
     internal suspend fun cachedRankingList(cacheKey: String): RankingResult? = withContext(Dispatchers.IO) {
         val entry = synchronized(cacheLock) {
             cache[cacheKey] ?: readCache(cacheKey)?.also { cache[cacheKey] = it }
         } ?: return@withContext null
-        val filtered = filterAdultItems(cacheKey, entry)
-        if (filtered !== entry) saveRankingList(cacheKey, filtered, expected = entry)
         RankingResult(
-            filtered.sections,
-            stale = !filtered.full || nowMillis() - filtered.savedAt !in 0L until CACHE_TTL_MILLIS,
-            nextPage = filtered.nextPage,
-        )
-    }
-
-    private suspend fun filterAdultItems(cacheKey: String, entry: RankingListCacheEntry): RankingListCacheEntry {
-        if (cacheKey != ListRankingSource.ANILIST_UPCOMING.cacheKey) return entry
-        val items = entry.sections.flatMap { it.items }
-        if (items.isEmpty()) return entry
-        val adults = try {
-            adultKeys(items)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            emptySet()
-        }
-        if (adults.isEmpty()) return entry
-        return entry.copy(
-            sections = entry.sections.map { section ->
-                section.copy(items = section.items.filterNot { it.key in adults })
-            },
+            entry.sections,
+            stale = !entry.full || nowMillis() - entry.savedAt !in 0L until CACHE_TTL_MILLIS,
+            nextPage = entry.nextPage,
         )
     }
 
@@ -457,7 +438,8 @@ class ListRankingRepository(
             val entry = GSON.fromJson(file.readText(), RankingListCacheEntry::class.java)
             return@runCatching entry.takeIf {
                 it.savedAt > 0 && it.sections.isNotEmpty() &&
-                    (key == ListRankingSource.ANILIST_UPCOMING.cacheKey || it.sections.all { section -> section.items.isNotEmpty() })
+                    (key == ListRankingSource.ANILIST_UPCOMING.cacheKey ||
+                        it.sections.all { section -> section.items.isNotEmpty() })
             }
         }
         // The previous beta used one file. Only the upcoming shows list still has the same meaning.
