@@ -31,6 +31,7 @@ class RankingLoadStateTest {
         assertEquals("movie_soon", DiscoverRanking.UPCOMING_MOVIES.cacheKey)
         assertNull(DiscoverRanking.UPCOMING_MOVIES.listSource)
         assertEquals(ListRankingSource.DOUBAN_UPCOMING, DiscoverRanking.UPCOMING_SHOWS.listSource)
+        assertEquals(ListRankingSource.ANILIST_UPCOMING, DiscoverRanking.UPCOMING_ANIME.listSource)
         assertEquals(
             listOf("world", "united-states", "taiwan", "hong-kong", "singapore", "south-korea", "japan")
                 .map { "flixpatrol/$it.json" },

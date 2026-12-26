@@ -28,6 +28,41 @@ class ListRankingRepositoryTest {
     private val monthly = """{"lists":{"monthly":{"1":[$anime]}}}"""
 
     @Test
+    fun anilistUpcomingReadsPreMatchedTitlesAndEnrichesWithoutOpeningDetails() = runBlocking {
+        val source = ListRankingSource.ANILIST_UPCOMING
+        val repository = ListRankingRepository(directory.root, enrich = { items ->
+            items.map { it.copy(title = "TMDB 标题", posterUrl = "https://poster.test/tv.jpg", firstAirDate = "2022-01-01") }
+        })
+        val chart = repository.load(source) { url ->
+            assertTrue(url.endsWith("/ssabv/zhuiju-anilist-rankings/main/data/anilist-upcoming.json"))
+            """{"items":[
+                {"rank":1,"anilistId":101,"tmdbId":201,"mediaType":"tv","title":"待播番剧","firstAirDate":"2027-01-01"},
+                {"rank":2,"anilistId":102,"tmdbId":202,"mediaType":"movie","title":"番剧电影"},
+                {"id":103,"mediaType":"tv","title":"未匹配"}
+            ]}"""
+        }.sections.single()
+        assertEquals(listOf("待播番剧", "番剧电影"), chart.items.map { it.title })
+        assertEquals(listOf("tmdb:tv:201", "tmdb:movie:202"), chart.items.map { it.key })
+
+        val enriched = requireNotNull(repository.enrichSection(source, chart, setOf("tmdb:tv:201"))).single().items
+        assertEquals("TMDB 标题", enriched.first().title)
+        assertEquals("https://poster.test/tv.jpg", enriched.first().posterUrl)
+        assertEquals("2027-01-01", enriched.first().firstAirDate)
+        assertNull(enriched.last().posterUrl)
+    }
+
+    @Test
+    fun anilistUpcomingAcceptsAnEmptyPublishedFeedInsteadOfKeepingOldEntries() = runBlocking {
+        val source = ListRankingSource.ANILIST_UPCOMING
+        val repository = ListRankingRepository(directory.root)
+        repository.load(source) { """{"items":[$anime]}""" }
+        val result = repository.load(source, forceRefresh = true) { """{"items":[]}""" }
+        assertTrue(result.sections.single().items.isEmpty())
+        assertFalse(result.stale)
+        assertEquals(result, ListRankingRepository(directory.root).cachedRankingList(source.cacheKey))
+    }
+
+    @Test
     fun doubanPreservesSubchartsAndDeduplicatesWithinEachChart() = runBlocking {
         val result = ListRankingRepository(directory.root).load(ListRankingSource.DOUBAN_HOT) { url ->
             assertTrue(url.endsWith("/data/douban-hot.json"))

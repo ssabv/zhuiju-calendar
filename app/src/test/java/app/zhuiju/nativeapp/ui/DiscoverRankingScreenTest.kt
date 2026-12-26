@@ -8,11 +8,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -71,9 +73,9 @@ class DiscoverRankingScreenTest {
     }
 
     @Test
-    fun upcomingAnimeLoadsAtTheBottomAndRetriesWithoutDiscardingEarlierPages() {
-        val ranking = DiscoverRanking.UPCOMING_ANIME
-        val titles = (1..30).map { id -> MediaItem("anilist:anime:$id", id, MediaKind.SHOW, "番剧 $id") }
+    fun trendingLoadsAtTheBottomAndRetriesWithoutDiscardingEarlierPages() {
+        val ranking = DiscoverRanking.TRENDING
+        val titles = (1..30).map { id -> MediaItem("tmdb:tv:$id", id, MediaKind.SHOW, "剧集 $id") }
         val state = mutableStateOf(
             ZhuijuUiState(selectedRanking = ranking, rankingsWithMore = setOf(ranking))
                 .withRankingSections(ranking, listOf(RankingSection(titles.take(24)))),
@@ -99,20 +101,20 @@ class DiscoverRankingScreenTest {
                 )
             }
         }
-        compose.onNodeWithText("待播番剧").assertIsSelected()
+        compose.onNodeWithText("正在流行").assertIsSelected()
         compose.runOnIdle { assertEquals(0, requests) }
         val grid = compose.onNode(hasScrollToIndexAction())
         grid.performScrollToIndex(25)
-        compose.onNodeWithText("番剧 24").assertIsDisplayed()
+        compose.onNodeWithText("剧集 24").assertIsDisplayed()
         compose.onNodeWithText("重试加载").performScrollTo().performClick()
         grid.performScrollToIndex(31)
-        compose.onNodeWithText("番剧 30").assertIsDisplayed()
+        compose.onNodeWithText("剧集 30").assertIsDisplayed()
         compose.runOnIdle { assertEquals(2, requests) }
     }
 
     @Test
-    fun existingRankingsRevealTwentyMoreItemsAtTheBottom() {
-        val ranking = DiscoverRanking.UPCOMING_SHOWS
+    fun upcomingAnimeRevealsTwentyMoreItemsAtTheBottom() {
+        val ranking = DiscoverRanking.UPCOMING_ANIME
         val items = (1..45).map { id -> MediaItem("tmdb:tv:$id", id, MediaKind.SHOW, "待播 $id") }
         val state = mutableStateOf(
             ZhuijuUiState(
@@ -143,6 +145,8 @@ class DiscoverRankingScreenTest {
             }
         }
 
+        compose.onNodeWithText("待播番剧").assertIsSelected()
+        compose.onAllNodesWithText("待播 21").assertCountEquals(0)
         val grid = compose.onNode(hasScrollToIndexAction())
         grid.performScrollToIndex(21)
         compose.onNodeWithText("待播 21").assertIsDisplayed()
@@ -211,13 +215,13 @@ class DiscoverRankingScreenTest {
         }
         compose.onNodeWithText("国内热榜").performClick()
         compose.onNodeWithText("豆瓣热榜").assertIsSelected()
-        listOf("骨朵", "芒果TV", "剧场", "看点").forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+        listOf("骨朵", "芒果TV", "剧场", "看点").forEach { compose.onAllNodesWithText(it).assertCountEquals(0) }
         compose.onNodeWithText("热门剧集").performClick()
         compose.onNodeWithText("国产剧").performClick()
         compose.onNodeWithText("国产剧").assertIsDisplayed()
         compose.onNodeWithText("热门番剧").performClick()
         compose.onNodeWithText("动画疯").assertIsSelected()
-        compose.onNodeWithText("Bangumi").assertDoesNotExist()
+        compose.onAllNodesWithText("Bangumi").assertCountEquals(0)
         compose.onNodeWithText("人气榜 · 月人气").performClick()
         compose.onNodeWithText("人气榜 · 年份榜").performClick()
         compose.onNodeWithText("人气榜 · 年份榜").assertIsDisplayed()

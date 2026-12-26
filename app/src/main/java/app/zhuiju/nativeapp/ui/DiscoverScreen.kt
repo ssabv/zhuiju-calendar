@@ -235,7 +235,7 @@ internal fun DiscoverScreen(
                         when {
                             searching -> "数据与海报来自 TMDB · 搜索结果不会被用于播放或下载内容。"
                             ranking == DiscoverRanking.TRENDING -> "数据与海报来自 TMDB · 仅用于发现内容。"
-                            showingAnime -> "番剧与海报来自 AniList · TMDB 映射来自 Fribb/anime-lists。"
+                            showingAnime -> "榜单来自 AniList · 详情由 TMDB 提供。"
                             ranking == DiscoverRanking.UPCOMING_MOVIES -> "榜单来自豆瓣 · 详情由 TMDB 提供。"
                             ranking.category == RankingCategory.GLOBAL -> "榜单来自 List · FlixPatrol · 详情由 TMDB 提供。"
                             else -> "榜单数据来自 List · 详情由 TMDB 提供 · 仅用于发现内容。"

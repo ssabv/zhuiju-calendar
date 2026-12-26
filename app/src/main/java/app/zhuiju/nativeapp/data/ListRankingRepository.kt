@@ -35,6 +35,7 @@ enum class ListRankingSource(
 ) {
     DOUBAN_HOT("douban-hot.json"),
     ANIGAMER_HOT("anigamer-hot.json"),
+    ANILIST_UPCOMING("anilist-upcoming.json"),
     FLIX_WORLD("flixpatrol/world.json"),
     FLIX_US("flixpatrol/united-states.json"),
     FLIX_TW("flixpatrol/taiwan.json"),
@@ -59,7 +60,7 @@ internal data class RankingResult(
 )
 
 /**
- * Reads the pre-matched TMDB entries published by MakkaPakka518/List.
+ * Reads pre-matched TMDB entries from the ranking feeds.
  *
  * The feed is deliberately fetched from several independent public endpoints.
  * A successful response from any endpoint is enough, and a previously saved
@@ -98,7 +99,13 @@ class ListRankingRepository(
             currentCoroutineContext().ensureActive()
             val sections = entry.sections.map { chart ->
                 chart.copy(items = chart.items.map { item ->
-                    if (item.posterUrl.isNullOrBlank()) enriched[item.key] ?: item else item
+                    val details = enriched[item.key]
+                    when {
+                        !item.posterUrl.isNullOrBlank() || details == null -> item
+                        // TMDB lists the first broadcast of the whole series; AniList lists this season.
+                        source == ListRankingSource.ANILIST_UPCOMING -> details.copy(firstAirDate = item.firstAirDate)
+                        else -> details
+                    }
                 })
             }
             if (sections == entry.sections) return@withContext null
@@ -123,15 +130,16 @@ class ListRankingRepository(
             return@withContext cached?.copy(stale = true) ?: throw error
         }
         currentCoroutineContext().ensureActive()
-        if (result.sections.none { it.items.isNotEmpty() }) {
+        val isAniList = cacheKey == ListRankingSource.ANILIST_UPCOMING.cacheKey
+        if (result.sections.isEmpty() || (!isAniList && result.sections.none { it.items.isNotEmpty() })) {
             return@withContext cached?.copy(stale = true) ?: throw IOException("榜单暂无可用内容")
         }
         if (!result.complete) return@withContext cached?.copy(stale = true) ?: result
         // A refreshed source file often only contains the source title and TMDB id. Keep
         // metadata already filled from TMDB so a manual refresh does not trigger the same
-        // poster/detail lookup again for every AniGamer entry.
+        // poster/detail lookup again.
         val merged = result.copy(
-            sections = reuseCachedMetadata(result.sections, cached?.sections.orEmpty()),
+            sections = reuseCachedMetadata(result.sections, cached?.sections.orEmpty(), keepFeedDate = isAniList),
         )
         saveRankingList(cacheKey, RankingListCacheEntry(nowMillis(), merged.sections, merged.nextPage, full = true))
         merged
@@ -152,7 +160,8 @@ class ListRankingRepository(
     private suspend fun readItems(source: ListRankingSource, fetch: suspend (String) -> String): List<RankingSection> =
         coroutineScope {
             val results = Channel<Result<List<RankingSection>>>(Channel.UNLIMITED)
-            val jobs = DATA_ENDPOINTS.map { endpoint ->
+            val endpoints = if (source == ListRankingSource.ANILIST_UPCOMING) ANILIST_ENDPOINTS else DATA_ENDPOINTS
+            val jobs = endpoints.map { endpoint ->
                 launch(Dispatchers.IO) {
                     val result = try {
                         val sections = parseItems(source, JSONObject(fetch("$endpoint${source.path}")))
@@ -170,7 +179,7 @@ class ListRankingRepository(
             }
             try {
                 var lastFailure: Throwable? = null
-                repeat(DATA_ENDPOINTS.size) {
+                repeat(endpoints.size) {
                     val result = results.receive()
                     result.getOrNull()?.let { return@coroutineScope it }
                     lastFailure = result.exceptionOrNull()
@@ -235,6 +244,11 @@ class ListRankingRepository(
                 }
             }
             ListRankingSource.DOUBAN_UPCOMING -> section(root.optJSONArray("items").jsonObjects())
+            ListRankingSource.ANILIST_UPCOMING -> {
+                val rows = root.optJSONArray("items") ?: return@buildList
+                if (rows.length() == 0) add(RankingSection(emptyList()))
+                else section(rows.jsonObjects().filter { it.firstInt("tmdbId") != null })
+            }
             else -> {
                 val platforms = root.optJSONObject("platforms") ?: return@buildList
                 for (slug in platforms.keys().asSequence().sortedBy { it != "netflix" }) {
@@ -313,6 +327,7 @@ class ListRankingRepository(
     private fun reuseCachedMetadata(
         sections: List<RankingSection>,
         cachedSections: List<RankingSection>,
+        keepFeedDate: Boolean,
     ): List<RankingSection> {
         val cachedItems = cachedSections.asSequence()
             .flatMap { it.items.asSequence() }
@@ -328,7 +343,7 @@ class ListRankingRepository(
                     backdropUrl = item.backdropUrl ?: cached.backdropUrl,
                     summary = item.summary.ifBlank { cached.summary },
                     status = item.status.ifBlank { cached.status },
-                    firstAirDate = item.firstAirDate ?: cached.firstAirDate,
+                    firstAirDate = if (keepFeedDate) item.firstAirDate else item.firstAirDate ?: cached.firstAirDate,
                     rating = item.rating ?: cached.rating,
                     genres = item.genres.ifEmpty { cached.genres },
                 )
@@ -341,7 +356,8 @@ class ListRankingRepository(
         if (file.isFile) {
             val entry = GSON.fromJson(file.readText(), RankingListCacheEntry::class.java)
             return@runCatching entry.takeIf {
-                it.savedAt > 0 && it.sections.isNotEmpty() && it.sections.all { section -> section.items.isNotEmpty() }
+                it.savedAt > 0 && it.sections.isNotEmpty() &&
+                    (key == ListRankingSource.ANILIST_UPCOMING.cacheKey || it.sections.all { section -> section.items.isNotEmpty() })
             }
         }
         // The previous beta used one file. Only the upcoming shows list still has the same meaning.
@@ -402,6 +418,11 @@ class ListRankingRepository(
             "https://gh-proxy.com/https://raw.githubusercontent.com/MakkaPakka518/List/main/data/",
             "https://hk.gh-proxy.com/https://raw.githubusercontent.com/MakkaPakka518/List/main/data/",
             "https://edgeone.gh-proxy.com/https://raw.githubusercontent.com/MakkaPakka518/List/main/data/",
+        )
+        val ANILIST_ENDPOINTS = listOf(
+            "https://raw.githubusercontent.com/ssabv/zhuiju-anilist-rankings/main/data/",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/ssabv/zhuiju-anilist-rankings/main/data/",
+            "https://hk.gh-proxy.com/https://raw.githubusercontent.com/ssabv/zhuiju-anilist-rankings/main/data/",
         )
     }
 }

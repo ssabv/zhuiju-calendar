@@ -3,10 +3,6 @@ package app.zhuiju.nativeapp.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import app.zhuiju.nativeapp.data.ANILIST_MEDIA_PREFIX
-import app.zhuiju.nativeapp.data.AniListCursor
-import app.zhuiju.nativeapp.data.AniListRepository
-import app.zhuiju.nativeapp.data.AnimeTmdbMappingRepository
 import app.zhuiju.nativeapp.data.DoubanRankingRepository
 import app.zhuiju.nativeapp.data.LibraryStore
 import app.zhuiju.nativeapp.data.ListRankingRepository
@@ -31,7 +27,6 @@ import app.zhuiju.nativeapp.domain.setWatched
 import app.zhuiju.nativeapp.domain.subscribe
 import java.io.IOException
 import java.time.Instant
-import java.time.LocalDate
 import java.time.YearMonth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -65,7 +60,7 @@ enum class DiscoverRanking(
 ) {
     UPCOMING_MOVIES(RankingCategory.UPCOMING, "待映电影"),
     UPCOMING_SHOWS(RankingCategory.UPCOMING, "待播剧集", ListRankingSource.DOUBAN_UPCOMING),
-    UPCOMING_ANIME(RankingCategory.UPCOMING, "待播番剧"),
+    UPCOMING_ANIME(RankingCategory.UPCOMING, "待播番剧", ListRankingSource.ANILIST_UPCOMING),
     DOUBAN(RankingCategory.DOMESTIC, "豆瓣热榜", ListRankingSource.DOUBAN_HOT),
     ANIGAMER(RankingCategory.ANIME, "动画疯", ListRankingSource.ANIGAMER_HOT),
     WORLD(RankingCategory.GLOBAL, "全球", ListRankingSource.FLIX_WORLD),
@@ -80,7 +75,6 @@ enum class DiscoverRanking(
 
     val cacheKey: String get() = when (this) {
         UPCOMING_MOVIES -> "movie_soon"
-        UPCOMING_ANIME -> "anilist-upcoming"
         TRENDING -> "tmdb-trending"
         else -> requireNotNull(listSource).cacheKey
     }
@@ -148,20 +142,14 @@ internal fun ZhuijuUiState.withRankingResult(ranking: DiscoverRanking, result: R
 
 private const val DISCOVER_PAGE_SIZE = 20
 
-private fun isNetworkPagedRanking(ranking: DiscoverRanking): Boolean =
-    ranking == DiscoverRanking.UPCOMING_ANIME || ranking == DiscoverRanking.TRENDING
-
-private fun prioritizeMappedAnime(items: List<MediaItem>): List<MediaItem> {
-    val (mapped, pending) = items.partition { !it.key.startsWith(ANILIST_MEDIA_PREFIX) }
-    return mapped + pending
-}
+private fun isNetworkPagedRanking(ranking: DiscoverRanking): Boolean = ranking == DiscoverRanking.TRENDING
 
 private fun ZhuijuUiState.withPageState(ranking: DiscoverRanking, networkHasMore: Boolean): ZhuijuUiState {
     val size = selectedSections[ranking]?.items?.size ?: 0
     if (isNetworkPagedRanking(ranking)) {
         return copy(rankingsWithMore = if (networkHasMore) rankingsWithMore + ranking else rankingsWithMore - ranking)
     }
-    val visible = (rankingVisibleCounts[ranking] ?: DISCOVER_PAGE_SIZE).coerceAtMost(size)
+    val visible = maxOf(rankingVisibleCounts[ranking] ?: 0, DISCOVER_PAGE_SIZE).coerceAtMost(size)
     return copy(
         rankingVisibleCounts = rankingVisibleCounts + (ranking to visible),
         rankingsWithMore = if (visible < size) rankingsWithMore + ranking else rankingsWithMore - ranking,
@@ -203,8 +191,6 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
     private val tmdb = TmdbRepository()
     private val listRankings = ListRankingRepository(application.filesDir, enrich = tmdb::enrichMissingPosters)
     private val doubanRankings by lazy { DoubanRankingRepository(application.filesDir, tmdb) }
-    private val aniList = AniListRepository()
-    private val animeMappings by lazy { AnimeTmdbMappingRepository(application.cacheDir) }
     private val tvdb = TvdbScheduleRepository(tmdb = tmdb)
     private val mutableState = MutableStateFlow(ZhuijuUiState())
     private val rankingLoadLock = Any()
@@ -215,8 +201,6 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
     private var rankingPosterJob: Job? = null
     private var detailJob: Job? = null
     private var calendarSyncJob: Job? = null
-    private var animeLoadedDate: LocalDate? = null
-    private var nextAnimePage: AniListCursor? = null
     private var nextTrendingPage: Int? = null
     private var libraryLoaded = false
     private var persistedLibrary = LibrarySnapshot()
@@ -370,10 +354,6 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun loadRanking(ranking: DiscoverRanking, forceRefresh: Boolean = false) {
         rankingPosterJob?.cancel()
-        if (ranking == DiscoverRanking.UPCOMING_ANIME) {
-            loadUpcomingAnime(forceRefresh = forceRefresh)
-            return
-        }
         synchronized(rankingLoadLock) {
             val current = mutableState.value
             if (ranking in current.loadingRankings || ranking in current.loadingRankingPages) return
@@ -445,14 +425,6 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         val fetch: suspend () -> Pair<List<MediaItem>, Boolean> = when (ranking) {
-            DiscoverRanking.UPCOMING_ANIME -> {
-                val cursor = nextAnimePage ?: return
-                suspend {
-                    val page = aniList.load(cursor)
-                    nextAnimePage = page.next
-                    prioritizeMappedAnime(mapAnimeItems(page.items)) to (page.next != null)
-                }
-            }
             DiscoverRanking.TRENDING -> {
                 val cursor = nextTrendingPage ?: return
                 suspend {
@@ -472,8 +444,7 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
                     mutableState.update { state ->
                         val previous = state.selectedSections[ranking]?.items.orEmpty()
                         val merged = (previous + items).distinctBy { it.key }
-                        val ordered = if (ranking == DiscoverRanking.UPCOMING_ANIME) prioritizeMappedAnime(merged) else merged
-                        state.withRankingSections(ranking, listOf(RankingSection(ordered)))
+                        state.withRankingSections(ranking, listOf(RankingSection(merged)))
                             .withPageState(ranking, hasMore)
                     }
                 }.onFailure { error ->
@@ -488,76 +459,19 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun loadUpcomingAnime(forceRefresh: Boolean = false) {
-        val ranking = DiscoverRanking.UPCOMING_ANIME
-        val current = mutableState.value
-        if (ranking in current.loadingRankings || ranking in current.loadingRankingPages) return
-        val today = LocalDate.now()
-        if (!forceRefresh && animeLoadedDate == today) return
-        val start = AniListCursor.startingIn(YearMonth.from(today))
-        mutableState.update {
-            it.copy(loadingRankings = it.loadingRankings + ranking, rankingErrors = it.rankingErrors - ranking)
-        }
-        viewModelScope.launch {
-            try {
-                runCatchingCancellable { aniList.load(start) }
-                    .onSuccess { page ->
-                        animeLoadedDate = today
-                        nextAnimePage = page.next
-                        mutableState.update { state ->
-                            val items = prioritizeMappedAnime(mapAnimeItems(page.items).distinctBy { it.key })
-                            state.withRankingResult(ranking, RankingResult(listOf(RankingSection(items))))
-                                .withPageState(ranking, page.next != null)
-                                .copy(rankingPageErrors = state.rankingPageErrors - ranking)
-                        }
-                    }
-                    .onFailure { error ->
-                        val message = (error as? IOException)?.message ?: "AniList 暂时无法加载，请重试。"
-                        mutableState.update {
-                            it.copy(rankingErrors = it.rankingErrors + (ranking to message))
-                        }
-                    }
-            } finally {
-                mutableState.update { it.copy(loadingRankings = it.loadingRankings - ranking) }
-            }
-        }
-    }
-
-    private suspend fun mapAnimeItems(items: List<MediaItem>): List<MediaItem> =
-        runCatchingCancellable { animeMappings.resolveAll(items) }.getOrDefault(items)
-
     fun openDetail(item: MediaItem) {
         detailJob?.cancel()
-        val cached = mutableState.value.library.items[item.key] ?: item
-        mutableState.update { it.copy(selectedItem = cached, loadingDetail = true, detailError = null) }
+        val old = mutableState.value.library.items[item.key]
+        mutableState.update { it.copy(selectedItem = old ?: item, loadingDetail = true, detailError = null) }
         detailJob = viewModelScope.launch {
-            val tmdbItem = if (item.key.startsWith(ANILIST_MEDIA_PREFIX)) {
-                val mapping = runCatchingCancellable { animeMappings.resolve(item) }
-                val matched = mapping.getOrNull()
-                if (matched == null) {
-                    mutableState.update {
-                        it.copy(
-                            loadingDetail = false,
-                            detailError = mapping.exceptionOrNull()?.let { "TMDB 映射暂时无法加载，请稍后重试。" },
-                        )
-                    }
-                    return@launch
-                }
-                matched
-            } else {
-                item
-            }
-            val old = mutableState.value.library.items[tmdbItem.key]
-            val initialItem = old ?: tmdbItem
-            mutableState.update { it.copy(selectedItem = initialItem) }
-            runCatchingCancellable { tmdb.detail(tmdbItem) }
+            runCatchingCancellable { tmdb.detail(item) }
                 .onSuccess { detail ->
                     val enriched = tvdb.enrich(detail, old)
                     saveItem(enriched)
                     mutableState.update { current ->
                         current.copy(selectedItem = enriched, loadingDetail = false, detailError = null)
                     }
-                    val entry = mutableState.value.library.entries[tmdbItem.key]
+                    val entry = mutableState.value.library.entries[item.key]
                     val grouped = enriched.seasons.any { season -> season.episodes.any { it.absoluteNumber != null } }
                     val wasGrouped = old?.seasons?.any { season -> season.episodes.any { it.absoluteNumber != null } } == true
                     if (old != null && grouped == wasGrouped && enriched.seasons.size > old.seasons.size) {
@@ -572,7 +486,7 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 .onFailure { error ->
                     mutableState.update {
-                        it.copy(selectedItem = initialItem, loadingDetail = false, detailError = error.message ?: "详情加载失败")
+                        it.copy(selectedItem = old ?: item, loadingDetail = false, detailError = error.message ?: "详情加载失败")
                     }
                 }
         }
