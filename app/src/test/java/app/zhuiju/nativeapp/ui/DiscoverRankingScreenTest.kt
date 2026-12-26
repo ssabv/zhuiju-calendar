@@ -8,6 +8,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import app.zhuiju.nativeapp.data.RankingResult
@@ -66,6 +68,46 @@ class DiscoverRankingScreenTest {
             assertTrue(row.zipWithNext().all { (left, right) -> left.right < right.left })
         }
         assertTrue(cells[2].bottom < cells[3].top && cells[5].bottom < cells[6].top)
+    }
+
+    @Test
+    fun upcomingAnimeLoadsAtTheBottomAndRetriesWithoutDiscardingEarlierPages() {
+        val ranking = DiscoverRanking.UPCOMING_ANIME
+        val titles = (1..30).map { id -> MediaItem("anilist:anime:$id", id, MediaKind.SHOW, "番剧 $id") }
+        val state = mutableStateOf(
+            ZhuijuUiState(selectedRanking = ranking, rankingsWithMore = setOf(ranking))
+                .withRankingSections(ranking, listOf(RankingSection(titles.take(24)))),
+        )
+        var requests = 0
+        compose.setContent {
+            ZhuijuTheme {
+                DiscoverScreen(
+                    state.value,
+                    onSearch = {},
+                    onRefresh = {},
+                    onOpen = {},
+                    onLoadMoreRanking = {
+                        requests++
+                        val current = state.value
+                        state.value = if (requests == 1) {
+                            current.copy(rankingPageErrors = mapOf(ranking to "暂时无法加载"))
+                        } else {
+                            current.withRankingSections(ranking, listOf(RankingSection(titles)))
+                                .copy(rankingsWithMore = emptySet(), rankingPageErrors = emptyMap())
+                        }
+                    },
+                )
+            }
+        }
+        compose.onNodeWithText("待播番剧").assertIsSelected()
+        compose.runOnIdle { assertEquals(0, requests) }
+        val grid = compose.onNode(hasScrollToIndexAction())
+        grid.performScrollToIndex(25)
+        compose.onNodeWithText("番剧 24").assertIsDisplayed()
+        compose.onNodeWithText("重试加载").performScrollTo().performClick()
+        grid.performScrollToIndex(31)
+        compose.onNodeWithText("番剧 30").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(2, requests) }
     }
 
     @Test

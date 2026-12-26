@@ -55,6 +55,7 @@ internal data class RankingResult(
     val sections: List<RankingSection>,
     val complete: Boolean = true,
     val stale: Boolean = false,
+    val nextPage: Int? = null,
 )
 
 /**
@@ -82,12 +83,16 @@ class ListRankingRepository(
 
     // Publish the chart immediately. Only fetch metadata for the selected subchart, reusing
     // those posters wherever the same title appears without one in this feed.
-    internal suspend fun enrichSection(source: ListRankingSource, section: RankingSection): List<RankingSection>? =
+    internal suspend fun enrichSection(
+        source: ListRankingSource,
+        section: RankingSection,
+        visibleKeys: Set<String> = section.items.mapTo(mutableSetOf()) { it.key },
+    ): List<RankingSection>? =
         withContext(Dispatchers.IO) {
             val key = source.cacheKey
             val entry = synchronized(cacheLock) { cache[key] } ?: return@withContext null
             if (section !in entry.sections) return@withContext null
-            val missing = section.items.filter { it.posterUrl.isNullOrBlank() }
+            val missing = section.items.filter { it.key in visibleKeys && it.posterUrl.isNullOrBlank() }
             if (missing.isEmpty()) return@withContext null
             val enriched = enrich(missing).associateBy { it.key }
             currentCoroutineContext().ensureActive()
@@ -128,7 +133,7 @@ class ListRankingRepository(
         val merged = result.copy(
             sections = reuseCachedMetadata(result.sections, cached?.sections.orEmpty()),
         )
-        saveRankingList(cacheKey, RankingListCacheEntry(nowMillis(), merged.sections))
+        saveRankingList(cacheKey, RankingListCacheEntry(nowMillis(), merged.sections, merged.nextPage, full = true))
         merged
     }
 
@@ -136,7 +141,11 @@ class ListRankingRepository(
         val entry = synchronized(cacheLock) {
             cache[cacheKey] ?: readCache(cacheKey)?.also { cache[cacheKey] = it }
         } ?: return@withContext null
-        RankingResult(entry.sections, stale = nowMillis() - entry.savedAt !in 0L until CACHE_TTL_MILLIS)
+        RankingResult(
+            entry.sections,
+            stale = !entry.full || nowMillis() - entry.savedAt !in 0L until CACHE_TTL_MILLIS,
+            nextPage = entry.nextPage,
+        )
     }
 
     // Race all mirrors in parallel and take the first usable response (fastest wins).
@@ -202,7 +211,6 @@ class ListRankingRepository(
                 .mapNotNull { it.toMediaItem() }
                 .filter { source != ListRankingSource.DOUBAN_UPCOMING || it.kind == MediaKind.SHOW }
                 .distinctBy { it.key }
-                .take(20)
                 .toList()
             if (items.isNotEmpty()) add(RankingSection(items, group, label))
         }
@@ -370,7 +378,12 @@ class ListRankingRepository(
         }
     }
 
-    private data class RankingListCacheEntry(val savedAt: Long, val sections: List<RankingSection>)
+    private data class RankingListCacheEntry(
+        val savedAt: Long,
+        val sections: List<RankingSection>,
+        val nextPage: Int? = null,
+        val full: Boolean = false,
+    )
 
     private companion object {
         const val CACHE_TTL_MILLIS = 24L * 60 * 60 * 1_000

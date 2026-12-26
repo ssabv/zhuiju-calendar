@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -68,6 +69,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -78,6 +80,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.zhuiju.nativeapp.data.ANILIST_MEDIA_PREFIX
 import app.zhuiju.nativeapp.data.hasCalendarPermissions
 import app.zhuiju.nativeapp.domain.Airing
 import app.zhuiju.nativeapp.domain.CustomSchedule
@@ -117,6 +120,7 @@ fun NativeAppContent(viewModel: ZhuijuViewModel = viewModel()) {
         }
     }
     var selectedTab by remember { mutableStateOf(MainTab.HOME) }
+    val discoverGridState = rememberLazyGridState()
 
     LaunchedEffect(viewModel) {
         if (hasCalendarPermissions(context)) {
@@ -169,6 +173,9 @@ fun NativeAppContent(viewModel: ZhuijuViewModel = viewModel()) {
                                 viewModel::openDetail,
                                 viewModel::selectRanking,
                                 viewModel::selectRankingSection,
+                                onLoadMoreRanking = viewModel::loadMoreRanking,
+                                onVisiblePosters = viewModel::loadSelectedPosters,
+                                gridState = discoverGridState,
                             )
                             MainTab.CALENDAR -> CalendarScreen(state.library, viewModel::openDetail)
                             MainTab.LIBRARY -> LibraryScreen(
@@ -197,7 +204,7 @@ fun NativeAppContent(viewModel: ZhuijuViewModel = viewModel()) {
                     )
                 }
             }
-        } else {
+        } else if (!selectedItem.key.startsWith(ANILIST_MEDIA_PREFIX)) {
             Box(Modifier.align(Alignment.BottomCenter)) {
                 DetailActionButtons(
                     item = selectedItem,
@@ -715,6 +722,8 @@ private fun DetailScreen(
     val entry = state.library.entries[item.key] ?: Entry()
     val progress = state.library.progress[item.key] ?: ShowProgress()
     val next = nextAiring(item, entry)
+    val fromAniList = item.key.startsWith(ANILIST_MEDIA_PREFIX)
+    val uriHandler = LocalUriHandler.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 42.dp, bottom = 210.dp),
@@ -780,8 +789,28 @@ private fun DetailScreen(
                 }
             }
         }
-        if (state.loadingDetail) item { LoadingState("正在加载季集与播出时间…") }
+        if (state.loadingDetail) {
+            item { LoadingState(if (fromAniList) "正在查找 TMDB 映射…" else "正在加载季集与播出时间…") }
+        }
         state.detailError?.let { error -> item { EmptyState("详情加载失败", error) } }
+        if (fromAniList) {
+            if (!state.loadingDetail) {
+                item {
+                    AppCard(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                        if (state.detailError == null) {
+                            Text("这部番剧暂未匹配 TMDB，匹配后可订阅。", color = Muted, fontSize = 12.sp)
+                        }
+                        item.firstAirDate?.let { date ->
+                            Text("AniList 首播日期 · $date", color = InkSoft, fontSize = 12.sp)
+                        }
+                        TextButton(onClick = { uriHandler.openUri("https://anilist.co/anime/${item.id}") }) {
+                            Text("在 AniList 查看", color = AccentDeep)
+                        }
+                    }
+                }
+            }
+            return@LazyColumn
+        }
         item {
             AppCard(
                 Modifier.fillMaxWidth(),

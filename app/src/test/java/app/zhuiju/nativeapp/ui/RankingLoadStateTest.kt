@@ -21,7 +21,7 @@ class RankingLoadStateTest {
         assertEquals(listOf("近期上线", "国内热榜", "热门番剧", "全球热榜"), RankingCategory.entries.map { it.label })
         assertEquals(DiscoverRanking.UPCOMING_MOVIES, ZhuijuUiState().selectedRanking)
         assertEquals(
-            listOf(DiscoverRanking.UPCOMING_MOVIES, DiscoverRanking.UPCOMING_SHOWS),
+            listOf(DiscoverRanking.UPCOMING_MOVIES, DiscoverRanking.UPCOMING_SHOWS, DiscoverRanking.UPCOMING_ANIME),
             rankings.filter { it.category == RankingCategory.UPCOMING },
         )
         assertEquals(ListRankingSource.DOUBAN_HOT, rankings.single { it.category == RankingCategory.DOMESTIC }.listSource)

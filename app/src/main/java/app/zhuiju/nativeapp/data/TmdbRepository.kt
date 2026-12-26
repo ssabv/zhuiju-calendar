@@ -50,9 +50,15 @@ open class TmdbRepository(
     private val directBaseUrl: String = TMDB_DIRECT_BASE_URL,
     private val directApiKey: String = BuildConfig.TMDB_DIRECT_API_KEY.ifBlank { TMDB_API_KEY },
 ) {
-    suspend fun trending(): List<MediaItem> = withContext(Dispatchers.IO) {
-        getJson("/trending/all/week", mapOf("language" to "zh-CN"))
-            .optJSONArray("results").asList().mapNotNull(::toMediaItem)
+    suspend fun trending(): List<MediaItem> = trendingPage().sections.flatMap { it.items }
+
+    internal suspend fun trendingPage(page: Int = 1): RankingResult = withContext(Dispatchers.IO) {
+        val response = getJson("/trending/all/week", mapOf("language" to "zh-CN", "page" to page.toString()))
+        val items = response.optJSONArray("results").asList().mapNotNull(::toMediaItem).distinctBy { it.key }
+        RankingResult(
+            sections = listOf(RankingSection(items)),
+            nextPage = (page + 1).takeIf { page < response.optInt("total_pages") },
+        )
     }
 
     suspend fun search(query: String): List<MediaItem> = withContext(Dispatchers.IO) {

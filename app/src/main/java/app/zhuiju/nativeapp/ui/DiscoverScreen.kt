@@ -37,9 +37,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -55,6 +57,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -62,7 +65,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,6 +90,7 @@ import androidx.compose.ui.unit.sp
 import app.zhuiju.nativeapp.data.RankingSection
 import app.zhuiju.nativeapp.domain.MediaItem
 import java.util.Locale
+import kotlinx.coroutines.flow.first
 
 private val SearchHeight = 38.dp
 private val CategoryHeight = 32.dp
@@ -92,6 +98,7 @@ private val CategoryInset = 3.dp
 private val SourceHeight = 30.dp
 private val FilterGap = 7.dp
 private val CaptionGap = 5.dp
+private const val PaginationItem = "ranking-pagination"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,6 +109,9 @@ internal fun DiscoverScreen(
     onOpen: (MediaItem) -> Unit,
     onSelectRanking: (DiscoverRanking) -> Unit = {},
     onSelectSection: (RankingSection) -> Unit = {},
+    onLoadMoreRanking: () -> Unit = {},
+    onVisiblePosters: (DiscoverRanking, Set<String>) -> Unit = { _, _ -> },
+    gridState: LazyGridState = rememberLazyGridState(),
 ) {
     val searching = state.query.isNotBlank()
     val ranking = state.selectedRanking
@@ -109,9 +119,29 @@ internal fun DiscoverScreen(
         if (!searching) onSelectRanking(ranking)
     }
     val section = state.selectedSections[ranking]
-    val results = if (searching) state.searchResults else section?.items.orEmpty().take(20)
+    val results = if (searching) state.searchResults else section?.items.orEmpty()
     val rankingError = state.rankingErrors[ranking]
     val refreshing = if (searching) state.loadingSearch else ranking in state.loadingRankings
+    val showingAnime = !searching && ranking == DiscoverRanking.UPCOMING_ANIME
+    val loadMoreRanking by rememberUpdatedState(onLoadMoreRanking)
+    val visiblePosters by rememberUpdatedState(onVisiblePosters)
+    val hasMore = !searching && ranking in state.rankingsWithMore
+    val pageError = state.rankingPageErrors[ranking]
+    val canLoadMore = hasMore && !refreshing && ranking !in state.loadingRankingPages && pageError == null
+    LaunchedEffect(ranking, canLoadMore, results.size) {
+        if (canLoadMore) {
+            snapshotFlow { gridState.layoutInfo.visibleItemsInfo.any { it.key == PaginationItem } }.first { it }
+            loadMoreRanking()
+        }
+    }
+    val shouldEnrichPosters = !searching && !refreshing && ranking.listSource != null
+    LaunchedEffect(shouldEnrichPosters, ranking, section?.group, section?.label, results.size) {
+        if (shouldEnrichPosters) {
+            snapshotFlow {
+                gridState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet()
+            }.collect { keys -> visiblePosters(ranking, keys) }
+        }
+    }
     PullToRefreshBox(
         isRefreshing = refreshing && results.isNotEmpty(),
         onRefresh = onRefresh,
@@ -133,6 +163,7 @@ internal fun DiscoverScreen(
 
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
+                state = gridState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = side, end = side, top = rowGap, bottom = 132.dp),
                 horizontalArrangement = Arrangement.spacedBy(columnGap),
@@ -160,9 +191,12 @@ internal fun DiscoverScreen(
                             searching && refreshing -> LoadingState("正在搜索 TMDB…")
                             searching && state.error != null -> EmptyState("搜索暂不可用", state.error)
                             searching -> EmptyState("没有找到相关内容", "试试剧名的另一种写法，或搜索英文原名。")
+                            showingAnime && refreshing && results.isEmpty() -> LoadingState("正在获取待播番剧…")
                             refreshing && results.isEmpty() -> LoadingState("正在获取榜单…")
+                            showingAnime && rankingError != null && results.isEmpty() -> EmptyState("待播番剧暂不可用", rankingError)
                             rankingError != null && results.isEmpty() -> EmptyState("榜单暂不可用", rankingError)
                             rankingError != null -> Text(rankingError, color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
+                            showingAnime -> EmptyState("暂无待播番剧", "下拉刷新，重新获取 AniList 排期。")
                             else -> EmptyState("暂无榜单内容", "下拉刷新，重新获取榜单。")
                         }
                     }
@@ -177,7 +211,21 @@ internal fun DiscoverScreen(
                     }
                 } else {
                     itemsIndexed(results, key = { _, item -> item.key }) { index, item ->
-                        RankingPoster(item, index + 1, posterHeight) { onOpen(item) }
+                        RankingPoster(item, if (showingAnime) null else index + 1, posterHeight) { onOpen(item) }
+                    }
+                }
+                if (hasMore) {
+                    item(key = PaginationItem, span = { GridItemSpan(maxLineSpan) }) {
+                        if (pageError != null) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(pageError, color = Muted, fontSize = 12.sp)
+                                TextButton(onClick = onLoadMoreRanking) { Text("重试加载") }
+                            }
+                        } else if (ranking in state.loadingRankingPages) {
+                            Text("正在加载更多…", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp))
+                        } else {
+                            Spacer(Modifier.height(8.dp))
+                        }
                     }
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -185,6 +233,7 @@ internal fun DiscoverScreen(
                         when {
                             searching -> "数据与海报来自 TMDB · 搜索结果不会被用于播放或下载内容。"
                             ranking == DiscoverRanking.TRENDING -> "数据与海报来自 TMDB · 仅用于发现内容。"
+                            showingAnime -> "番剧与海报来自 AniList · TMDB 映射来自 Fribb/anime-lists。"
                             ranking == DiscoverRanking.UPCOMING_MOVIES -> "榜单来自豆瓣 · 详情由 TMDB 提供。"
                             ranking.category == RankingCategory.GLOBAL -> "榜单来自 List · FlixPatrol · 详情由 TMDB 提供。"
                             else -> "榜单数据来自 List · 详情由 TMDB 提供 · 仅用于发现内容。"
@@ -429,7 +478,7 @@ private fun RankingMenu(
 }
 
 @Composable
-private fun RankingPoster(item: MediaItem, rank: Int, height: Dp, onOpen: () -> Unit) {
+private fun RankingPoster(item: MediaItem, rank: Int?, height: Dp, onOpen: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(10.dp)
     Column(
@@ -439,15 +488,17 @@ private fun RankingPoster(item: MediaItem, rank: Int, height: Dp, onOpen: () -> 
     ) {
         Box(Modifier.fillMaxWidth().height(height).clip(shape)) {
             Poster(item.posterUrl, item.title, Modifier.matchParentSize().clearAndSetSemantics {}, corner = 0.dp)
-            Text(
-                rank.toString().padStart(2, '0'),
-                color = Color(0xFFFF9968),
-                fontSize = 13.sp,
-                lineHeight = 16.sp,
-                fontWeight = FontWeight.ExtraBold,
-                modifier = Modifier.background(Ink.copy(alpha = .92f), RoundedCornerShape(bottomEnd = 10.dp))
-                    .padding(horizontal = 7.dp, vertical = 3.dp),
-            )
+            if (rank != null) {
+                Text(
+                    rank.toString().padStart(2, '0'),
+                    color = Color(0xFFFF9968),
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.background(Ink.copy(alpha = .92f), RoundedCornerShape(bottomEnd = 10.dp))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                )
+            }
         }
         Row(
             Modifier.fillMaxWidth().padding(top = CaptionGap),
@@ -473,6 +524,11 @@ private fun RankingPoster(item: MediaItem, rank: Int, height: Dp, onOpen: () -> 
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                 )
+            }
+        }
+        if (rank == null) {
+            item.firstAirDate?.let { date ->
+                Text(date, color = Muted, fontSize = 11.sp, lineHeight = 15.sp)
             }
         }
     }

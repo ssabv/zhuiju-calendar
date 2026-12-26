@@ -86,6 +86,22 @@ class ListRankingRepositoryTest {
     }
 
     @Test
+    fun aniGamerKeepsItemsBeyondTwentyAndOnlyEnrichesTheVisiblePosters() = runBlocking {
+        val source = ListRankingSource.ANIGAMER_HOT
+        val items = (1..30).joinToString(",") { id -> """{"tmdbId":$id,"mediaType":"tv","title":"番剧 $id"}""" }
+        val requested = mutableListOf<Int>()
+        val repository = ListRankingRepository(directory.root, enrich = { posters ->
+            requested.addAll(posters.map { it.id })
+            posters.map { it.copy(posterUrl = "https://poster.test/${it.id}.jpg") }
+        })
+        val chart = repository.load(source) { """{"lists":{"monthly":{"1":[$items]}}}""" }.sections.single()
+        assertEquals((1..30).toList(), chart.items.map { it.id })
+        val enriched = repository.enrichSection(source, chart, setOf("tmdb:tv:21", "tmdb:tv:22"))
+        assertEquals(listOf(21, 22), requested)
+        assertEquals(listOf(21, 22), enriched!!.single().items.filter { it.posterUrl != null }.map { it.id })
+    }
+
+    @Test
     fun onlySelectedMissingPostersAreFetchedAndCacheKeepsItsOriginalLifetime() = runBlocking {
         var now = 1_000L
         val source = ListRankingSource.ANIGAMER_HOT
