@@ -117,6 +117,32 @@ class ListRankingRepositoryTest {
     }
 
     @Test
+    fun forceRefreshKeepsAniGamerMetadataAlreadyFilledFromTmdb() = runBlocking {
+        var enrichCalls = 0
+        val source = ListRankingSource.ANIGAMER_HOT
+        val repository = ListRankingRepository(directory.root, enrich = { items ->
+            enrichCalls++
+            items.map {
+                it.copy(
+                    title = "TMDB 标题",
+                    posterUrl = "https://poster.test/${it.id}.jpg",
+                    rating = 8.8,
+                )
+            }
+        })
+        val initial = repository.load(source) { monthly }
+        repository.enrichSection(source, initial.sections.single())
+
+        val refreshed = repository.load(source, forceRefresh = true) { monthly }
+        val item = refreshed.sections.single().items.single()
+        assertEquals("TMDB 标题", item.title)
+        assertEquals("https://poster.test/1.jpg", item.posterUrl)
+        assertEquals(8.8, item.rating!!, 0.001)
+        assertNull(repository.enrichSection(source, refreshed.sections.single()))
+        assertEquals(1, enrichCalls)
+    }
+
+    @Test
     fun posterResponseArrivingAfterRefreshCannotOverwriteNewerRanking() = runBlocking {
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()

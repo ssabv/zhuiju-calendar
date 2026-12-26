@@ -122,8 +122,14 @@ class ListRankingRepository(
             return@withContext cached?.copy(stale = true) ?: throw IOException("榜单暂无可用内容")
         }
         if (!result.complete) return@withContext cached?.copy(stale = true) ?: result
-        saveRankingList(cacheKey, RankingListCacheEntry(nowMillis(), result.sections))
-        result
+        // A refreshed source file often only contains the source title and TMDB id. Keep
+        // metadata already filled from TMDB so a manual refresh does not trigger the same
+        // poster/detail lookup again for every AniGamer entry.
+        val merged = result.copy(
+            sections = reuseCachedMetadata(result.sections, cached?.sections.orEmpty()),
+        )
+        saveRankingList(cacheKey, RankingListCacheEntry(nowMillis(), merged.sections))
+        merged
     }
 
     internal suspend fun cachedRankingList(cacheKey: String): RankingResult? = withContext(Dispatchers.IO) {
@@ -295,6 +301,32 @@ class ListRankingRepository(
 
     // Read only the selected JSON's cache. Each file can be refreshed or recovered independently.
     private fun cacheFile(key: String) = File(filesDir, "list-ranking-cache/$key.json")
+
+    private fun reuseCachedMetadata(
+        sections: List<RankingSection>,
+        cachedSections: List<RankingSection>,
+    ): List<RankingSection> {
+        val cachedItems = cachedSections.asSequence()
+            .flatMap { it.items.asSequence() }
+            .associateBy { it.key }
+        return sections.map { section ->
+            section.copy(items = section.items.map { item ->
+                val cached = cachedItems[item.key] ?: return@map item
+                val hasCachedDetails = !cached.posterUrl.isNullOrBlank()
+                item.copy(
+                    title = cached.title.takeIf { hasCachedDetails && it.isNotBlank() } ?: item.title,
+                    originalTitle = item.originalTitle.ifBlank { cached.originalTitle },
+                    posterUrl = item.posterUrl ?: cached.posterUrl,
+                    backdropUrl = item.backdropUrl ?: cached.backdropUrl,
+                    summary = item.summary.ifBlank { cached.summary },
+                    status = item.status.ifBlank { cached.status },
+                    firstAirDate = item.firstAirDate ?: cached.firstAirDate,
+                    rating = item.rating ?: cached.rating,
+                    genres = item.genres.ifEmpty { cached.genres },
+                )
+            })
+        }
+    }
 
     private fun readCache(key: String): RankingListCacheEntry? = runCatching {
         val file = cacheFile(key)
