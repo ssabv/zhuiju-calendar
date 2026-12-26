@@ -104,6 +104,7 @@ data class ZhuijuUiState(
     val rankingsWithMore: Set<DiscoverRanking> = emptySet(),
     val loadingRankingPages: Set<DiscoverRanking> = emptySet(),
     val rankingPageErrors: Map<DiscoverRanking, String> = emptyMap(),
+    val rankingVisibleCounts: Map<DiscoverRanking, Int> = emptyMap(),
     val searchResults: List<MediaItem> = emptyList(),
     val query: String = "",
     val loadingSearch: Boolean = false,
@@ -145,8 +146,27 @@ internal fun ZhuijuUiState.withRankingResult(ranking: DiscoverRanking, result: R
     )
 }
 
-private fun ZhuijuUiState.withMoreRankingPages(ranking: DiscoverRanking, hasMore: Boolean): ZhuijuUiState =
-    copy(rankingsWithMore = if (hasMore) rankingsWithMore + ranking else rankingsWithMore - ranking)
+private const val DISCOVER_PAGE_SIZE = 20
+
+private fun isNetworkPagedRanking(ranking: DiscoverRanking): Boolean =
+    ranking == DiscoverRanking.UPCOMING_ANIME || ranking == DiscoverRanking.TRENDING
+
+private fun prioritizeMappedAnime(items: List<MediaItem>): List<MediaItem> {
+    val (mapped, pending) = items.partition { !it.key.startsWith(ANILIST_MEDIA_PREFIX) }
+    return mapped + pending
+}
+
+private fun ZhuijuUiState.withPageState(ranking: DiscoverRanking, networkHasMore: Boolean): ZhuijuUiState {
+    val size = selectedSections[ranking]?.items?.size ?: 0
+    if (isNetworkPagedRanking(ranking)) {
+        return copy(rankingsWithMore = if (networkHasMore) rankingsWithMore + ranking else rankingsWithMore - ranking)
+    }
+    val visible = (rankingVisibleCounts[ranking] ?: DISCOVER_PAGE_SIZE).coerceAtMost(size)
+    return copy(
+        rankingVisibleCounts = rankingVisibleCounts + (ranking to visible),
+        rankingsWithMore = if (visible < size) rankingsWithMore + ranking else rankingsWithMore - ranking,
+    )
+}
 
 internal fun trackedShows(snapshot: LibrarySnapshot): List<MediaItem> = snapshot.entries.entries
     .asSequence()
@@ -300,7 +320,20 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
         mutableState.update { state ->
             val ranking = state.selectedRanking
             if (section !in state.rankingSections[ranking].orEmpty()) state
-            else state.copy(selectedSections = state.selectedSections + (ranking to section))
+            else {
+                val visible = section.items.size.takeUnless { isNetworkPagedRanking(ranking) }
+                    ?.coerceAtMost(DISCOVER_PAGE_SIZE)
+                state.copy(
+                    selectedSections = state.selectedSections + (ranking to section),
+                    rankingVisibleCounts = if (visible == null) state.rankingVisibleCounts
+                    else state.rankingVisibleCounts + (ranking to visible),
+                    rankingsWithMore = if (visible != null && visible < section.items.size) {
+                        state.rankingsWithMore + ranking
+                    } else if (visible != null) {
+                        state.rankingsWithMore - ranking
+                    } else state.rankingsWithMore,
+                )
+            }
         }
     }
 
@@ -386,7 +419,7 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
         }
         mutableState.update { state ->
             state.withRankingResult(ranking, result)
-                .withMoreRankingPages(ranking, result.nextPage != null)
+                .withPageState(ranking, result.nextPage != null)
                 .copy(rankingPageErrors = state.rankingPageErrors - ranking)
         }
     }
@@ -398,13 +431,26 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
             ranking in current.loadingRankingPages || ranking !in current.rankingsWithMore
         ) return
 
+        if (!isNetworkPagedRanking(ranking)) {
+            val currentCount = current.rankingVisibleCounts[ranking] ?: DISCOVER_PAGE_SIZE
+            val total = current.selectedSections[ranking]?.items?.size ?: return
+            val nextCount = (currentCount + DISCOVER_PAGE_SIZE).coerceAtMost(total)
+            mutableState.update {
+                it.copy(
+                    rankingVisibleCounts = it.rankingVisibleCounts + (ranking to nextCount),
+                    rankingsWithMore = if (nextCount < total) it.rankingsWithMore + ranking else it.rankingsWithMore - ranking,
+                )
+            }
+            return
+        }
+
         val fetch: suspend () -> Pair<List<MediaItem>, Boolean> = when (ranking) {
             DiscoverRanking.UPCOMING_ANIME -> {
                 val cursor = nextAnimePage ?: return
                 suspend {
                     val page = aniList.load(cursor)
                     nextAnimePage = page.next
-                    page.items to (page.next != null)
+                    prioritizeMappedAnime(mapAnimeItems(page.items)) to (page.next != null)
                 }
             }
             DiscoverRanking.TRENDING -> {
@@ -425,8 +471,10 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
                 runCatchingCancellable(fetch).onSuccess { (items, hasMore) ->
                     mutableState.update { state ->
                         val previous = state.selectedSections[ranking]?.items.orEmpty()
-                        state.withRankingSections(ranking, listOf(RankingSection((previous + items).distinctBy { it.key })))
-                            .withMoreRankingPages(ranking, hasMore)
+                        val merged = (previous + items).distinctBy { it.key }
+                        val ordered = if (ranking == DiscoverRanking.UPCOMING_ANIME) prioritizeMappedAnime(merged) else merged
+                        state.withRankingSections(ranking, listOf(RankingSection(ordered)))
+                            .withPageState(ranking, hasMore)
                     }
                 }.onFailure { error ->
                     mutableState.update {
@@ -457,9 +505,9 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
                         animeLoadedDate = today
                         nextAnimePage = page.next
                         mutableState.update { state ->
-                            val items = page.items.distinctBy { it.key }
+                            val items = prioritizeMappedAnime(mapAnimeItems(page.items).distinctBy { it.key })
                             state.withRankingResult(ranking, RankingResult(listOf(RankingSection(items))))
-                                .withMoreRankingPages(ranking, page.next != null)
+                                .withPageState(ranking, page.next != null)
                                 .copy(rankingPageErrors = state.rankingPageErrors - ranking)
                         }
                     }
@@ -474,6 +522,9 @@ class ZhuijuViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
     }
+
+    private suspend fun mapAnimeItems(items: List<MediaItem>): List<MediaItem> =
+        runCatchingCancellable { animeMappings.resolveAll(items) }.getOrDefault(items)
 
     fun openDetail(item: MediaItem) {
         detailJob?.cancel()

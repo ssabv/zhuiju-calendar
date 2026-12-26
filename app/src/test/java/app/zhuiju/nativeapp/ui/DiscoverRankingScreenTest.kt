@@ -111,6 +111,47 @@ class DiscoverRankingScreenTest {
     }
 
     @Test
+    fun existingRankingsRevealTwentyMoreItemsAtTheBottom() {
+        val ranking = DiscoverRanking.UPCOMING_SHOWS
+        val items = (1..45).map { id -> MediaItem("tmdb:tv:$id", id, MediaKind.SHOW, "待播 $id") }
+        val state = mutableStateOf(
+            ZhuijuUiState(
+                selectedRanking = ranking,
+                selectedSections = mapOf(ranking to RankingSection(items)),
+                rankingVisibleCounts = mapOf(ranking to 20),
+                rankingsWithMore = setOf(ranking),
+            ),
+        )
+        var loads = 0
+        compose.setContent {
+            ZhuijuTheme {
+                DiscoverScreen(
+                    state.value,
+                    onSearch = {},
+                    onRefresh = {},
+                    onOpen = {},
+                    onLoadMoreRanking = {
+                        loads++
+                        val currentCount = state.value.rankingVisibleCounts.getValue(ranking)
+                        val nextCount = (currentCount + 20).coerceAtMost(items.size)
+                        state.value = state.value.copy(
+                            rankingVisibleCounts = mapOf(ranking to nextCount),
+                            rankingsWithMore = if (nextCount < items.size) setOf(ranking) else emptySet(),
+                        )
+                    },
+                )
+            }
+        }
+
+        val grid = compose.onNode(hasScrollToIndexAction())
+        grid.performScrollToIndex(21)
+        compose.onNodeWithText("待播 21").assertIsDisplayed()
+        grid.performScrollToIndex(41)
+        compose.onNodeWithText("待播 41").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(2, loads) }
+    }
+
+    @Test
     fun categoryRegionPlatformAndChartSwitchingOnlyRequestsTheSelectedFeeds() {
         val movie = MediaItem("tmdb:movie:1", 1, MediaKind.MOVIE, "影片甲")
         val show = MediaItem("tmdb:tv:1", 1, MediaKind.SHOW, "剧集乙")

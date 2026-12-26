@@ -119,7 +119,9 @@ internal fun DiscoverScreen(
         if (!searching) onSelectRanking(ranking)
     }
     val section = state.selectedSections[ranking]
-    val results = if (searching) state.searchResults else section?.items.orEmpty()
+    val allResults = if (searching) state.searchResults else section?.items.orEmpty()
+    val visibleCount = state.rankingVisibleCounts[ranking]
+    val results = if (searching || visibleCount == null) allResults else allResults.take(visibleCount)
     val rankingError = state.rankingErrors[ranking]
     val refreshing = if (searching) state.loadingSearch else ranking in state.loadingRankings
     val showingAnime = !searching && ranking == DiscoverRanking.UPCOMING_ANIME

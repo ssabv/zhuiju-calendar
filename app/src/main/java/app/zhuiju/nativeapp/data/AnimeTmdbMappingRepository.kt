@@ -24,32 +24,33 @@ internal class AnimeTmdbMappingRepository(cacheDir: File) {
     private var refreshAfter = 0L
 
     suspend fun resolve(anime: MediaItem): MediaItem? {
-        val mappings = lock.withLock {
-            val previous = index
-            if (previous != null && System.currentTimeMillis() < refreshAfter) {
-                return@withLock previous
+        return resolveAll(listOf(anime)).firstOrNull()?.takeIf { it.key != anime.key }
+    }
+
+    suspend fun resolveAll(items: List<MediaItem>): List<MediaItem> {
+        if (items.isEmpty()) return emptyList()
+        val mappings = loadMappings()
+        return items.map { item -> mapAnimeItem(item, mappings) ?: item }
+    }
+
+    private suspend fun loadMappings(): Map<Int, Set<AnimeTmdbTarget>> = lock.withLock {
+        val previous = index
+        if (previous != null && System.currentTimeMillis() < refreshAfter) return@withLock previous
+        try {
+            loadIndex(Request.Builder().url(MAPPING_URL).build()).also {
+                index = it
+                refreshAfter = System.currentTimeMillis() + INDEX_TTL
             }
+        } catch (error: IOException) {
+            refreshAfter = System.currentTimeMillis() + FALLBACK_TTL
+            if (previous != null) return@withLock previous
+            val cached = CacheControl.Builder().onlyIfCached().maxStale(7, TimeUnit.DAYS).build()
             try {
-                loadIndex(Request.Builder().url(MAPPING_URL).build()).also {
-                    index = it
-                    refreshAfter = System.currentTimeMillis() + INDEX_TTL
-                }
-            } catch (error: IOException) {
-                refreshAfter = System.currentTimeMillis() + FALLBACK_TTL
-                if (previous != null) return@withLock previous
-                val cached = CacheControl.Builder().onlyIfCached().maxStale(7, TimeUnit.DAYS).build()
-                try {
-                    loadIndex(Request.Builder().url(MAPPING_URL).cacheControl(cached).build()).also { index = it }
-                } catch (_: IOException) {
-                    throw error
-                }
+                loadIndex(Request.Builder().url(MAPPING_URL).cacheControl(cached).build()).also { index = it }
+            } catch (_: IOException) {
+                throw error
             }
         }
-        val targets = mappings[anime.id].orEmpty()
-        val target = targets.filter { it.kind == anime.kind }.minByOrNull { it.id }
-            ?: targets.minByOrNull { it.id }
-            ?: return null
-        return anime.copy(key = tmdbMediaKey(target.id, target.kind), id = target.id, kind = target.kind)
     }
 
     private suspend fun loadIndex(request: Request): Map<Int, Set<AnimeTmdbTarget>> =
@@ -68,6 +69,17 @@ internal class AnimeTmdbMappingRepository(cacheDir: File) {
 }
 
 internal data class AnimeTmdbTarget(val id: Int, val kind: MediaKind)
+
+internal fun mapAnimeItem(
+    anime: MediaItem,
+    mappings: Map<Int, Set<AnimeTmdbTarget>>,
+): MediaItem? {
+    val targets = mappings[anime.id].orEmpty()
+    val target = targets.filter { it.kind == anime.kind }.minByOrNull { it.id }
+        ?: targets.minByOrNull { it.id }
+        ?: return null
+    return anime.copy(key = tmdbMediaKey(target.id, target.kind), id = target.id, kind = target.kind)
+}
 
 // Source: Fribb/anime-lists (ODbL). Read only the IDs needed for lookups.
 internal fun readAnimeTmdbMappings(source: Reader): Map<Int, Set<AnimeTmdbTarget>> =
