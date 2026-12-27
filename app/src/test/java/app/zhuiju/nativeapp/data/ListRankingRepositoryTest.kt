@@ -63,14 +63,13 @@ class ListRankingRepositoryTest {
     }
 
     @Test
-    fun anilistUpcomingAcceptsAnEmptyPublishedFeedInsteadOfKeepingOldEntries() = runBlocking {
+    fun anilistUpcomingKeepsPopulatedCacheWhenPublishedFeedIsEmpty() = runBlocking {
         val source = ListRankingSource.ANILIST_UPCOMING
         val repository = ListRankingRepository(directory.root)
-        repository.load(source) { """{"items":[$anime]}""" }
+        val previous = repository.load(source) { """{"items":[$anime]}""" }
         val result = repository.load(source, forceRefresh = true) { """{"items":[]}""" }
-        assertTrue(result.sections.single().items.isEmpty())
-        assertFalse(result.stale)
-        assertEquals(result, ListRankingRepository(directory.root).cachedRankingList(source.cacheKey))
+        assertEquals(previous.copy(stale = true), result)
+        assertEquals(previous, ListRankingRepository(directory.root).cachedRankingList(source.cacheKey))
     }
 
     @Test

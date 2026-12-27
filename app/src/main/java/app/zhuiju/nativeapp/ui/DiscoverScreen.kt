@@ -124,7 +124,10 @@ internal fun DiscoverScreen(
     val rankingError = state.rankingErrors[ranking]
     val refreshing = if (searching) state.loadingSearch else ranking in state.loadingRankings
     val showingAnime = !searching && ranking == DiscoverRanking.UPCOMING_ANIME
-    val rankingEntries = if (searching) emptyList() else buildRankingGridEntries(results, showingAnime)
+    val rankingEntries = if (searching) emptyList() else buildRankingGridEntries(allResults, showingAnime, visibleCount)
+    val visibleMediaKeys by rememberUpdatedState(
+        rankingEntries.mapNotNull { entry -> entry.item?.let { entry.key to it.key } }.toMap(),
+    )
     val loadMoreRanking by rememberUpdatedState(onLoadMoreRanking)
     val visiblePosters by rememberUpdatedState(onVisiblePosters)
     val hasMore = !searching && ranking in state.rankingsWithMore
@@ -140,7 +143,9 @@ internal fun DiscoverScreen(
     LaunchedEffect(shouldEnrichPosters, ranking, section?.group, section?.label, results.size) {
         if (shouldEnrichPosters) {
             snapshotFlow {
-                gridState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet()
+                gridState.layoutInfo.visibleItemsInfo.mapNotNull {
+                    (it.key as? String)?.let { key -> visibleMediaKeys[key] }
+                }.toSet()
             }.collect { keys -> visiblePosters(ranking, keys) }
         }
     }
@@ -260,24 +265,37 @@ internal fun DiscoverScreen(
     }
 }
 
-private data class RankingGridEntry(
+internal data class RankingGridEntry(
     val key: String,
     val item: MediaItem? = null,
     val rank: Int? = null,
     val seasonLabel: String? = null,
 )
 
-private fun buildRankingGridEntries(results: List<MediaItem>, showingAnime: Boolean): List<RankingGridEntry> = buildList {
-    var previousSeason: String? = null
-    results.forEachIndexed { index, item ->
-        if (showingAnime) {
-            val season = item.upcomingSeasonLabel
-            if (!season.isNullOrBlank() && season != previousSeason) {
-                add(RankingGridEntry("upcoming-season-$season-$index", seasonLabel = season))
-                previousSeason = season
-            }
+internal fun buildRankingGridEntries(
+    results: List<MediaItem>,
+    showingAnime: Boolean,
+    visibleCount: Int? = null,
+): List<RankingGridEntry> = buildList {
+    val limit = visibleCount ?: results.size
+    if (!showingAnime) {
+        results.take(limit).forEachIndexed { index, item ->
+            add(RankingGridEntry(item.key, item, rank = index + 1))
         }
-        add(RankingGridEntry(item.key, item, if (showingAnime) null else index + 1))
+        return@buildList
+    }
+
+    val groups = results.groupBy { it.upcomingSeasonLabel?.takeIf(String::isNotBlank) }
+    var remaining = limit
+    for ((season, items) in groups.entries.sortedBy { it.key == null }) {
+        if (remaining == 0) break
+        val header = season ?: "季度未定".takeIf { groups.size > 1 }
+        if (header != null) add(RankingGridEntry("upcoming-season-$header", seasonLabel = header))
+        val visibleItems = items.take(remaining)
+        visibleItems.forEach { item ->
+            add(RankingGridEntry(item.rankingEntryKey ?: item.key, item))
+        }
+        remaining -= visibleItems.size
     }
 }
 

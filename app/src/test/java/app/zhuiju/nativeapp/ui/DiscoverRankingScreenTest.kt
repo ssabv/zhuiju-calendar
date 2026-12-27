@@ -159,9 +159,9 @@ class DiscoverRankingScreenTest {
     fun upcomingAnimeShowsSeasonHeadersInOneScrollableList() {
         val ranking = DiscoverRanking.UPCOMING_ANIME
         val items = listOf(
-            MediaItem("tmdb:tv:1", 1, MediaKind.SHOW, "秋番 1", upcomingSeasonLabel = "2026秋"),
-            MediaItem("tmdb:tv:2", 2, MediaKind.SHOW, "秋番 2", upcomingSeasonLabel = "2026秋"),
-            MediaItem("tmdb:tv:3", 3, MediaKind.SHOW, "冬番 1", upcomingSeasonLabel = "2027冬"),
+            MediaItem("tmdb:tv:1", 1, MediaKind.SHOW, "秋番 1", upcomingSeasonLabel = "2026秋", rankingEntryKey = "anilist:1"),
+            MediaItem("tmdb:tv:2", 2, MediaKind.SHOW, "秋番 2", upcomingSeasonLabel = "2026秋", rankingEntryKey = "anilist:2"),
+            MediaItem("tmdb:tv:3", 3, MediaKind.SHOW, "冬番 1", upcomingSeasonLabel = "2027冬", rankingEntryKey = "anilist:3"),
         )
         val state = ZhuijuUiState(
             selectedRanking = ranking,

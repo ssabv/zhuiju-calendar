@@ -93,7 +93,9 @@ class ListRankingRepository(
             val key = source.cacheKey
             val entry = synchronized(cacheLock) { cache[key] } ?: return@withContext null
             if (section !in entry.sections) return@withContext null
-            val missing = section.items.filter { it.key in visibleKeys && it.posterUrl.isNullOrBlank() }
+            val missing = section.items
+                .filter { it.key in visibleKeys && it.posterUrl.isNullOrBlank() }
+                .distinctBy { it.key }
             if (missing.isEmpty()) return@withContext null
             val enriched = enrich(missing).associateBy { it.key }
             currentCoroutineContext().ensureActive()
@@ -107,6 +109,7 @@ class ListRankingRepository(
                             firstAirDate = item.firstAirDate,
                             seasonLabel = item.seasonLabel,
                             upcomingSeasonLabel = item.upcomingSeasonLabel,
+                            rankingEntryKey = item.rankingEntryKey,
                         )
                         else -> details
                     }
@@ -134,9 +137,11 @@ class ListRankingRepository(
             return@withContext cached?.copy(stale = true) ?: throw error
         }
         currentCoroutineContext().ensureActive()
-        val isSafeAniList = cacheKey == ListRankingSource.ANILIST_UPCOMING.cacheKey
-        if (result.sections.isEmpty() || (!isSafeAniList && result.sections.none { it.items.isNotEmpty() })) {
-            return@withContext cached?.copy(stale = true) ?: throw IOException("榜单暂无可用内容")
+        val isAniList = cacheKey == ListRankingSource.ANILIST_UPCOMING.cacheKey
+        if (result.sections.none { it.items.isNotEmpty() }) {
+            cached?.let { return@withContext it.copy(stale = true) }
+            if (isAniList && result.sections.isNotEmpty()) return@withContext result
+            throw IOException("榜单暂无可用内容")
         }
         if (!result.complete) return@withContext cached?.copy(stale = true) ?: result
         // A refreshed source file often only contains the source title and TMDB id. Keep
@@ -146,7 +151,7 @@ class ListRankingRepository(
             sections = reuseCachedMetadata(
                 result.sections,
                 cached?.sections.orEmpty(),
-                keepFeedDate = cacheKey == ListRankingSource.ANILIST_UPCOMING.cacheKey,
+                keepFeedSchedule = cacheKey == ListRankingSource.ANILIST_UPCOMING.cacheKey,
             ),
         )
         val entry = RankingListCacheEntry(nowMillis(), merged.sections, merged.nextPage, full = true)
@@ -158,9 +163,11 @@ class ListRankingRepository(
         val entry = synchronized(cacheLock) {
             cache[cacheKey] ?: readCache(cacheKey)?.also { cache[cacheKey] = it }
         } ?: return@withContext null
+        val missingScheduleKeys = cacheKey == ListRankingSource.ANILIST_UPCOMING.cacheKey &&
+            entry.sections.any { section -> section.items.any { it.rankingEntryKey == null } }
         RankingResult(
             entry.sections,
-            stale = !entry.full || nowMillis() - entry.savedAt !in 0L until CACHE_TTL_MILLIS,
+            stale = !entry.full || missingScheduleKeys || nowMillis() - entry.savedAt !in 0L until CACHE_TTL_MILLIS,
             nextPage = entry.nextPage,
         )
     }
@@ -188,12 +195,19 @@ class ListRankingRepository(
             }
             try {
                 var lastFailure: Throwable? = null
+                var emptyResponse: List<RankingSection>? = null
                 repeat(endpoints.size) {
                     val result = results.receive()
-                    result.getOrNull()?.let { return@coroutineScope it }
-                    lastFailure = result.exceptionOrNull()
+                    val sections = result.getOrNull()
+                    if (sections == null) {
+                        lastFailure = result.exceptionOrNull()
+                    } else if (sections.any { it.items.isNotEmpty() }) {
+                        return@coroutineScope sections
+                    } else {
+                        emptyResponse = sections
+                    }
                 }
-                throw IOException("List 榜单暂时无法加载，请下拉刷新重试。", lastFailure)
+                emptyResponse ?: throw IOException("List 榜单暂时无法加载，请下拉刷新重试。", lastFailure)
             } finally {
                 jobs.forEach { it.cancel() }
             }
@@ -233,16 +247,23 @@ class ListRankingRepository(
                             row.firstText("title", "sourceTitle"),
                             row.firstText("description", "subtitle", "overview"),
                         ).joinToString(" ")
-                        item.copy(
+                        val scheduled = item.copy(
                             seasonLabel = seasonSource.takeIf(String::isNotBlank)?.let(::chineseSeasonLabel),
                             upcomingSeasonLabel = upcomingSeasonLabel(row),
                         )
+                        val entryKey = row.firstInt("anilistId")?.takeIf { it > 0 }?.let { "anilist:$it" }
+                            ?: listOf(
+                                "upcoming", item.key, scheduled.firstAirDate.orEmpty(),
+                                scheduled.upcomingSeasonLabel.orEmpty(), scheduled.seasonLabel.orEmpty(),
+                                row.firstText("title", "sourceTitle").orEmpty(),
+                            ).joinToString(":")
+                        scheduled.copy(rankingEntryKey = entryKey)
                     } else {
                         item
                     }
                 }
                 .filter { source != ListRankingSource.DOUBAN_UPCOMING || it.kind == MediaKind.SHOW }
-                .distinctBy { it.key }
+                .distinctBy { it.rankingEntryKey ?: it.key }
                 .toList()
             if (items.isNotEmpty()) add(RankingSection(items, group, label))
         }
@@ -327,7 +348,7 @@ class ListRankingRepository(
     }
 
     private fun upcomingSeasonLabel(row: JSONObject): String? {
-        val year = row.firstInt("seasonYear") ?: return null
+        val year = row.firstInt("seasonYear")?.takeIf { it in 1..9999 } ?: return null
         val season = row.firstText("season")?.lowercase(Locale.ROOT) ?: return null
         val label = when (season) {
             "spring" -> "春"
@@ -342,10 +363,12 @@ class ListRankingRepository(
     private fun String.extractSeasonNumber(): Int? {
         val match = SEASON_MARKER.find(this) ?: return null
         val arabic = match.groups[1]?.value ?: match.groups[2]?.value
-        if (arabic != null) return arabic.toIntOrNull()?.takeIf { it > 0 }
         val ordinal = match.groups[3]?.value ?: match.groups[4]?.value
-        if (ordinal != null) return englishSeasonNumber(ordinal)
-        return match.groups[5]?.value?.let(::parseChineseNumber)?.takeIf { it > 0 }
+        return when {
+            arabic != null -> arabic.toIntOrNull()
+            ordinal != null -> englishSeasonNumber(ordinal)
+            else -> match.groups[5]?.value?.let(::parseChineseNumber)
+        }?.takeIf { it in 1..99 }
     }
 
     private fun englishSeasonNumber(value: String): Int? = mapOf(
@@ -406,27 +429,34 @@ class ListRankingRepository(
     private fun reuseCachedMetadata(
         sections: List<RankingSection>,
         cachedSections: List<RankingSection>,
-        keepFeedDate: Boolean,
+        keepFeedSchedule: Boolean,
     ): List<RankingSection> {
         val cachedItems = cachedSections.asSequence()
             .flatMap { it.items.asSequence() }
-            .associateBy { it.key }
+            .toList()
+            .let { items ->
+                items.associateBy { it.rankingEntryKey ?: it.key } to
+                    items.groupBy { it.key }.mapValues { (_, values) -> values.singleOrNull() }
+            }
         return sections.map { section ->
             section.copy(items = section.items.map { item ->
-                val cached = cachedItems[item.key] ?: return@map item
+                val cached = cachedItems.first[item.rankingEntryKey ?: item.key]
+                    ?: cachedItems.second[item.key]
+                    ?: return@map item
                 val hasCachedDetails = !cached.posterUrl.isNullOrBlank()
                 item.copy(
-                    title = cached.title.takeIf { hasCachedDetails && it.isNotBlank() } ?: item.title,
+                    title = cached.title.takeIf { !keepFeedSchedule && hasCachedDetails && it.isNotBlank() } ?: item.title,
                     originalTitle = item.originalTitle.ifBlank { cached.originalTitle },
                     posterUrl = item.posterUrl ?: cached.posterUrl,
                     backdropUrl = item.backdropUrl ?: cached.backdropUrl,
                     summary = item.summary.ifBlank { cached.summary },
                     status = item.status.ifBlank { cached.status },
-                    firstAirDate = if (keepFeedDate) item.firstAirDate else item.firstAirDate ?: cached.firstAirDate,
+                    firstAirDate = if (keepFeedSchedule) item.firstAirDate else item.firstAirDate ?: cached.firstAirDate,
                     rating = item.rating ?: cached.rating,
                     genres = item.genres.ifEmpty { cached.genres },
-                    seasonLabel = item.seasonLabel ?: cached.seasonLabel,
-                    upcomingSeasonLabel = item.upcomingSeasonLabel ?: cached.upcomingSeasonLabel,
+                    seasonLabel = if (keepFeedSchedule) item.seasonLabel else item.seasonLabel ?: cached.seasonLabel,
+                    upcomingSeasonLabel = if (keepFeedSchedule) item.upcomingSeasonLabel else item.upcomingSeasonLabel
+                        ?: cached.upcomingSeasonLabel,
                 )
             })
         }
@@ -438,8 +468,7 @@ class ListRankingRepository(
             val entry = GSON.fromJson(file.readText(), RankingListCacheEntry::class.java)
             return@runCatching entry.takeIf {
                 it.savedAt > 0 && it.sections.isNotEmpty() &&
-                    (key == ListRankingSource.ANILIST_UPCOMING.cacheKey ||
-                        it.sections.all { section -> section.items.isNotEmpty() })
+                    it.sections.all { section -> section.items.isNotEmpty() }
             }
         }
         // The previous beta used one file. Only the upcoming shows list still has the same meaning.

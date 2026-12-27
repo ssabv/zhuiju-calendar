@@ -53,6 +53,8 @@ data class MediaItem(
     val networkCountry: String? = null,
     val seasonLabel: String? = null,
     val upcomingSeasonLabel: String? = null,
+    /** Feed row identity when several chart entries open the same media item. */
+    val rankingEntryKey: String? = null,
 )
 
 data class CustomSchedule(
