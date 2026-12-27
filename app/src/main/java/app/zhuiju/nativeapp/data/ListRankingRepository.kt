@@ -35,7 +35,7 @@ enum class ListRankingSource(
 ) {
     DOUBAN_HOT("douban-hot.json"),
     ANIGAMER_HOT("anigamer-hot.json"),
-    ANILIST_UPCOMING("anilist-upcoming-safe.json", "anilist-upcoming-safe-v1"),
+    ANILIST_UPCOMING("anilist-upcoming-safe.json", "anilist-upcoming-safe-v2"),
     FLIX_WORLD("flixpatrol/world.json"),
     FLIX_US("flixpatrol/united-states.json"),
     FLIX_TW("flixpatrol/taiwan.json"),
@@ -445,7 +445,7 @@ class ListRankingRepository(
                     ?: return@map item
                 val hasCachedDetails = !cached.posterUrl.isNullOrBlank()
                 item.copy(
-                    title = cached.title.takeIf { !keepFeedSchedule && hasCachedDetails && it.isNotBlank() } ?: item.title,
+                    title = cached.title.takeIf { hasCachedDetails && it.isNotBlank() } ?: item.title,
                     originalTitle = item.originalTitle.ifBlank { cached.originalTitle },
                     posterUrl = item.posterUrl ?: cached.posterUrl,
                     backdropUrl = item.backdropUrl ?: cached.backdropUrl,
