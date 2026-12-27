@@ -23,8 +23,8 @@ android {
         applicationId = "app.zhuiju.nativeapp"
         minSdk = 26
         targetSdk = 35
-        versionCode = providers.gradleProperty("versionCode").orElse("42").get().toInt()
-        versionName = providers.gradleProperty("versionName").orElse("0.1.42").get()
+        versionCode = providers.gradleProperty("versionCode").orElse("43").get().toInt()
+        versionName = providers.gradleProperty("versionName").orElse("0.1.43").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val tmdbBaseUrl = providers.gradleProperty("tmdbBaseUrl")
             .orElse(providers.environmentVariable("TMDB_BASE_URL"))
