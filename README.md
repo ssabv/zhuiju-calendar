@@ -14,9 +14,9 @@ Android 系统备份仅包含 DataStore 文件（片库内容、观看进度和�
 
 ## 截图
 
-| 首页 | 日历 | 我的 |
-|---|---|---|
-| ![首页](docs/screenshots/home.jpg) | ![日历](docs/screenshots/calendar.jpg) | ![我的](docs/screenshots/library.jpg) |
+| 首页 | 发现 | 日历 | 我的 |
+|---|---|---|---|
+| ![首页](docs/screenshots/home.jpg) | ![发现](docs/screenshots/discover.jpg) | ![日历](docs/screenshots/calendar.jpg) | ![我的](docs/screenshots/library.jpg) |
 
 ## 构建
 
