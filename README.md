@@ -40,13 +40,13 @@ Release 构建需要固定的签名 keystore。GitHub Actions 使用仓库 Secre
 
 ## 第三方数据与免责声明
 
-本项目是非官方、非商业的独立应用，与 TMDB、TVDB 或任何影视发行方均无关联，也未获其认可或认证。应用只展示影视资料和播出日程，不提供影视播放、下载或盗版内容。数据可用性、准确性及第三方服务条款由相应服务方决定。
+本项目是非官方、非商业的独立应用，与 TMDB、TVDB、豆瓣、AniList、Bangumi、FlixPatrol、动画疯（AniGamer）或任何影视发行方均无关联，也未获其认可或认证。应用只展示影视资料、榜单和播出日程，不提供影视播放、下载或盗版内容。数据可用性、准确性及第三方服务条款由相应服务方决定，榜单和档期可能延迟或变更，请以官方公布为准。
 
-影视资料及海报由 [The Movie Database (TMDB)](https://www.themoviedb.org/) 提供。本产品使用 TMDB API，但并未获得 TMDB 认可或认证（“This product uses the TMDB API but is not endorsed or certified by TMDB.”）。播出日程可能使用 [TVDB](https://thetvdb.com/) 数据；其内容与商标受各自权利人及服务条款约束。
+影视资料及海报由 [The Movie Database (TMDB)](https://www.themoviedb.org/) 提供。本产品使用 TMDB API，但并未获得 TMDB 认可或认证（“This product uses the TMDB API but is not endorsed or certified by TMDB.”）。播出日程可能使用 [TVDB](https://thetvdb.com/) 数据。发现页榜单数据来自公开榜单源（包括豆瓣、AniList 待播番剧、Bangumi、FlixPatrol、动画疯等，经 MakkaPakka518/List 等公开仓库整理），仅作信息展示；其内容、海报与商标受各自权利人及服务条款约束，如有侵权请联系删除。
 
 ## 许可
 
-本项目代码以 [MIT License](LICENSE) 发布。MIT 许可不涵盖 TMDB、TVDB 或其他第三方拥有的资料、图片、商标及服务。
+本项目代码以 [MIT License](LICENSE) 发布。MIT 许可不涵盖 TMDB、TVDB、豆瓣、AniList、Bangumi、FlixPatrol、动画疯或其他第三方拥有的资料、图片、商标及服务。
 ## 发布与部署
 
 在 GitHub Actions 手动运行 `Android release build` workflow，并选择 `v*` 标签（标签须与应用 `versionName` 一致，如 `v0.1.29`）；只有勾选 `publish` 才会创建或更新 GitHub Release、生成 `site/latest.json` 并部署 Cloudflare Pages。普通推送不会触发构建或发布。
